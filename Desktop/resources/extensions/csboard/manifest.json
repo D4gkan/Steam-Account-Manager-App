@@ -1,0 +1,255 @@
+{
+  "update_url": "https://clients2.google.com/service/update2/crx",
+  "manifest_version": 3,
+  "name": "CSBoard - Tool For CS2 Trading",
+  "version": "1.1.40",
+  "description": "CS2 price comparison, user-confirmed Steam Market tools, and opt-in encrypted portfolio sync.",
+  "homepage_url": "https://csboard.com",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "CSBOARD settings",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "alarms",
+    "notifications",
+    "declarativeNetRequestWithHostAccess",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "*://steamcommunity.com/*",
+    "*://api.steampowered.com/*",
+    "https://csboard.com/*",
+    "https://csboard.trade/*",
+    "https://csfloat.com/*",
+    "https://buff.163.com/*",
+    "https://*.buff.163.com/*"
+  ],
+  "optional_host_permissions": [
+    "*://*.steampowered.com/*"
+  ],
+  "externally_connectable": {
+    "matches": [
+      "https://csboard.com/*",
+      "https://csboard.trade/*",
+      "https://csfolder.com/*"
+    ]
+  },
+  "background": {
+    "service_worker": "service-worker.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://steamcommunity.com/*"
+      ],
+      "js": [
+        "content/page-credential-bridge.js"
+      ],
+      "run_at": "document_idle",
+      "css": []
+    },
+    {
+      "matches": [
+        "*://steamcommunity.com/tradeoffer/*"
+      ],
+      "js": [
+        "content/p2p-send.js"
+      ],
+      "run_at": "document_end",
+      "css": []
+    },
+    {
+      "matches": [
+        "*://steamcommunity.com/tradeoffer/*"
+      ],
+      "js": [
+        "content/trade-offer.js"
+      ],
+      "css": [
+        "styles/csboard-overlay.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://steamcommunity.com/id/*/inventory*",
+        "*://steamcommunity.com/profiles/*/inventory*"
+      ],
+      "js": [
+        "content/inventory.js"
+      ],
+      "css": [
+        "styles/csboard-overlay.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://steamcommunity.com/market/listings/730/*"
+      ],
+      "js": [
+        "content/market.js"
+      ],
+      "css": [
+        "styles/csboard-overlay.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://steamcommunity.com/*/tradeoffers*"
+      ],
+      "js": [
+        "content/trade-offers.js"
+      ],
+      "css": [
+        "styles/csboard-overlay.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://steamcommunity.com/market/search*"
+      ],
+      "js": [
+        "content/market-search.js"
+      ],
+      "css": [
+        "styles/csboard-overlay.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://steamcommunity.com/market",
+        "*://steamcommunity.com/market/"
+      ],
+      "js": [
+        "content/market-home.js"
+      ],
+      "css": [
+        "styles/csboard-overlay.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://steamcommunity.com/*/inventoryhistory*",
+        "*://steamcommunity.com/*/tradehistory*"
+      ],
+      "js": [
+        "content/trade-history.js"
+      ],
+      "css": [
+        "styles/csboard-overlay.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://steamcommunity.com/id/*",
+        "*://steamcommunity.com/profiles/*"
+      ],
+      "js": [
+        "content/profile.js"
+      ],
+      "css": [
+        "styles/csboard-overlay.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://steamcommunity.com/*/friends*"
+      ],
+      "js": [
+        "content/friends.js"
+      ],
+      "css": [
+        "styles/csboard-overlay.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://csfloat.com/*"
+      ],
+      "js": [
+        "content/csfloat.js"
+      ],
+      "run_at": "document_start",
+      "css": []
+    },
+    {
+      "matches": [
+        "https://buff.163.com/*",
+        "https://*.buff.163.com/*"
+      ],
+      "js": [
+        "content/buff.js"
+      ],
+      "css": [
+        "styles/csboard-buff.css"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "injectToPage/inventoryExtractor.js",
+        "injectToPage/ShowTradeOffer.js",
+        "injectToPage/pageVisitor.js",
+        "pages/inspect-3d.html"
+      ],
+      "matches": [
+        "*://steamcommunity.com/*"
+      ]
+    },
+    {
+      "resources": [
+        "injectToPage/csfloatInterceptor.js",
+        "icons/buff163.png",
+        "icons/icon128.png"
+      ],
+      "matches": [
+        "https://csfloat.com/*"
+      ]
+    },
+    {
+      "resources": [
+        "injectToPage/buffInterceptor.js"
+      ],
+      "matches": [
+        "https://buff.163.com/*",
+        "https://*.buff.163.com/*"
+      ]
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "steamcommunity_ruleset",
+        "enabled": true,
+        "path": "steamcommunity_ruleset.json"
+      }
+    ]
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyjLakfWjoQdrp7gdtY1j19wXnm9vCIqph0bBBKDAV33aLGZKoH6h5hYirI9JRiB423+/zWTxQjKA38qg668ALEI7VjuxDLXtELPs2vvpngksHzNNHoDbW36mcnzJZePAblw6ASZZqhSrNSacKvM0sX3G7QOvXfMg9x6nnJ2oUcES2SJcXanCK+raZxDX74OBysXgDiX243UTSxmfpkx6QrWIIdg59bvINwc86RAZp5r4hZ+jfTnQ+LqZYQsPWRxJgekCWtnBFhZrV44k5CK0fnBlgeNpKPy39y0twKeaU61SMnvFjH2eYPpfwOuWTebQdPH8HR1aie67Uhg6JvnZrQIDAQAB"
+}

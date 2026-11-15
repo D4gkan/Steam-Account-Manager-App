@@ -129,7 +129,7 @@ export class BrowserManager {
     const exe = await this.runtime();
     const packages = this.extensionPackages();
     const missing = packages.filter(p => !p.path).map(p => p.key);
-    this.setupStatus = missing.length ? `Degraded setup: required extensions unavailable: ${missing.join(', ')}` : 'All eight extension packages staged. Authenticated website functionality needs manual verification.';
+    this.setupStatus = missing.length ? `Degraded setup: required extensions unavailable: ${missing.join(', ')}` : `All ${packages.length} extension packages staged. Authenticated website functionality needs manual verification.`;
     const dirs = packages.flatMap(p => p.path ? [p.path] : []);
     dirs.push(this.companion(a));
     if (dirs.some(p => p.includes(','))) throw Error('Extension paths containing commas are not supported. Move the app to another installation directory.');

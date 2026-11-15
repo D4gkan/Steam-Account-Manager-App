@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import { ExtensionKey, ExtensionPackage } from '../../domain/types';
 export const EXPECTED_LEGACY_IDS: Record<ExtensionKey, string> = {
+  csboard: 'lbaohfibjjcofpfcljmmffenioebpipl',
   betterfloat: 'bphfhlfhnohppnleaehnlfigkkccpglk', csmoney: 'mkjknmlmebnimmkonggecjlccealonel',
   'cs2-trader': 'kaibcgikagnkfgjnibflebpldakfhfih', 'csfloat-market-checker': 'jjicbefpemnphinccgikpdaagjebbnhg',
   'proton-vpn': 'jplgfhpmjnbigmhklmmbgecoobifkmpa', skinscom: 'inlmjddlgofjocncdogkelkfbgkecphn',

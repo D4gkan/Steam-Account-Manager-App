@@ -12,7 +12,7 @@ const fs = require('node:fs'), path = require('node:path'), os = require('node:o
     const account = await page.evaluate(() => window.steamAccountManager.accounts.createPending());
     const status = await page.evaluate(() => window.steamAccountManager.status()); assert.equal(status.browserStates[account.id], 'open', JSON.stringify(status));
     const extensions = await page.evaluate(id => window.steamAccountManager.extensions(id), account.id);
-    console.log('Packaged browser connected'); assert.equal(extensions.length, 8); assert(extensions.every(e => e.runtime.length === 1), JSON.stringify(extensions));
+    console.log('Packaged browser connected'); assert.equal(extensions.length, 9); assert(extensions.every(e => e.runtime.length === 1), JSON.stringify(extensions));
     const request = { accountIds: [account.id], orderedWebsiteIds: [websites.find(w => w.displayName === 'CSFloat').id] };
     const results = await page.evaluate(r => window.steamAccountManager.launch(r), request); assert.equal(results[0].error, null);
     await page.getByRole('listitem', { name: 'Steam', exact: true }).click();

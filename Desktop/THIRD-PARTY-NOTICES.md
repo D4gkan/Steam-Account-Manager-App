@@ -10,6 +10,8 @@ The app's own code is licensed under MIT. It includes third-party software with 
 - @yao-pkg/pkg and its bundled Node runtime — retain their package/runtime license notices.
 - Other npm packages retain their individual LICENSE files in node_modules/package distributions.
 
-Supplied extensions: BetterFloat, CS.Money, CS2 Trader, CSFloat Market Checker, Proton VPN, Skins.com Marketplace, Trade Token Sync and CSGOEmpire Quick Buy. Their original assets are under resources/extensions; legacy IDs and supplied versions appear in EXTENSION-PROVENANCE.json. No publisher signature or redistribution permission is implied by a matching version or content digest.
+Supplied extensions: CSBoard, BetterFloat, CS.Money, CS2 Trader, CSFloat Market Checker, Proton VPN, Skins.com Marketplace, Trade Token Sync and CSGOEmpire Quick Buy. Their original assets are under resources/extensions; legacy IDs and supplied versions appear in EXTENSION-PROVENANCE.json. No publisher signature or redistribution permission is implied by a matching version or content digest.
 
 Per-install staging preserves existing manifest keys. If absent, the manager adds a stable public key and records this transformation in sam-provenance.json in the staged package. Source code digests exclude browser-generated _metadata caches; no authentication cookies or tokens are included in provenance.
+
+CSBoard — downloaded from the Chrome Web Store update service on 2026-11-15. CRX3 publisher signature and official extension ID verified. Publisher public key added to the manifest to preserve its ID. Source: https://github.com/kizilovv/csboard-extension (MIT, as declared by the publisher).

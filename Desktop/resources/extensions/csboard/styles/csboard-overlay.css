@@ -1,0 +1,1124 @@
+/* ============================================================
+   CSBOARD Overlay Styles — cs2trader-native look
+   ============================================================
+   All indicators match cs2trader's generalCSTStyle.css exactly:
+   - No background on item overlays (clean, native look)
+   - Same positioning, font sizes, colors
+   ============================================================ */
+
+:root {
+  --steam-old-font: Arial, Helvetica, Verdana, sans-serif;
+  --steam-ingame-green: #90ba3c;
+  --steam-nametag-red: #bd4847;
+  --steam-stattrak-orange: rgb(207, 106, 50);
+  --steam-souvenir-yellow: rgb(255, 215, 0);
+  --steam-online-blue: #57cbde;
+}
+
+/* ============================================================
+   CSBOARD chrome on Steam pages — tokens
+   ============================================================
+   csboard.com's own palette, radii and type (the site's app/globals.css).
+   The bars, buttons and selects the extension adds to Steam used to borrow
+   Steam's blues so they would not read as an ad. Next to Steam's real
+   controls the copy looked like neither product (owner, 2026-11-15), so they
+   are now plainly csboard: the site's surface, type and buttons.
+   The item overlays above stay as they are: they sit ON Steam's item tiles.
+   Namespaced --csb-* so nothing here meets a variable of Steam's. */
+:root {
+  --csb-surface: #161c2b;
+  --csb-raised: #1e2435;
+  --csb-raised-2: #262d3e;
+  --csb-hair: rgba(255, 255, 255, 0.08);
+  --csb-fg: #e7e8ec;
+  --csb-fg-2: #b1b3ba;
+  --csb-fg-3: #888b96;
+  --csb-brand: #4f8ef7;
+  --csb-brand-hover: #3b7ff5;
+  --csb-pos-ink: #5ce09b;
+  --csb-neg-ink: #f4837d;
+  --csb-info-ink: #9cc0f7;
+  --csb-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+/* A plate: one csboard surface holding a row of stats and controls. */
+.csb-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  box-sizing: border-box;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--csb-hair);
+  border-radius: 8px;
+  background: var(--csb-surface);
+  font-family: var(--csb-font);
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--csb-fg-2);
+}
+.csb-bar-end { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+
+.csb-wordmark { font-size: 12px; font-weight: 800; letter-spacing: 0.04em; color: var(--csb-brand); }
+
+.csb-stat { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.csb-stat-k {
+  font-family: var(--csb-font);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--csb-fg-3);
+}
+.csb-stat b { font-size: 13px; font-weight: 700; color: var(--csb-fg); font-variant-numeric: tabular-nums; }
+.csb-stat b.csb-pos { color: var(--csb-pos-ink); }
+
+/* One control vocabulary: the site's secondary button and its select. */
+.csb-btn,
+.csb-select,
+.csboard-save-sort,
+.csboard-mass-btn,
+.csboard-sell-btn,
+.csboard-sell-undo {
+  box-sizing: border-box;
+  min-height: 30px;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid var(--csb-hair);
+  border-radius: 6px;
+  background-color: var(--csb-raised);
+  color: var(--csb-fg);
+  font-family: var(--csb-font);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-transform: none;
+  text-shadow: none;
+  box-shadow: none;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.csb-btn:hover:not(:disabled),
+.csb-select:hover,
+.csboard-save-sort:hover,
+.csboard-mass-btn:hover,
+.csboard-sell-btn:hover:not(:disabled),
+.csboard-sell-undo:hover:not(:disabled) { background-color: var(--csb-raised-2); }
+.csb-btn:focus-visible,
+.csb-select:focus-visible,
+.csboard-save-sort:focus-visible,
+.csboard-mass-btn:focus-visible,
+.csboard-sell-btn:focus-visible,
+.csboard-sell-undo:focus-visible { outline: 2px solid var(--csb-brand); outline-offset: 2px; }
+
+/* The chevron is drawn with two gradients: no image for Steam's CSP to block. */
+.csb-select {
+  appearance: none;
+  height: 30px;
+  max-width: 100%;
+  padding: 0 28px 0 10px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--csb-fg-3) 50%),
+    linear-gradient(135deg, var(--csb-fg-3) 50%, transparent 50%);
+  background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+.csb-select option { background: var(--csb-raised); color: var(--csb-fg); }
+
+/* The site's primary button. */
+.csb-btn-brand,
+.csboard-mass-btn:not(.ghost):not(.active) { border-color: transparent; background-color: var(--csb-brand); color: #fff; }
+.csb-btn-brand:hover:not(:disabled),
+.csboard-mass-btn:not(.ghost):not(.active):hover { background-color: var(--csb-brand-hover); }
+
+.csboard-save-sort.saved { border-color: rgba(46, 212, 122, 0.4); color: var(--csb-pos-ink); }
+
+/* ============================================================
+   cs2trader EXACT: Item Overlay Indicators
+   ============================================================ */
+
+/* Price — bottom-left, white, no background */
+.priceIndicator {
+  color: white;
+  position: absolute;
+  bottom: 2px;
+  left: 2px;
+  font-size: 0.8rem;
+  font-family: var(--steam-old-font);
+  pointer-events: none;
+  z-index: 10;
+  text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+}
+
+/* Float — above price, smaller, blue tint */
+.floatIndicator {
+  color: #b3cae8;
+  font-size: 0.6rem;
+  position: absolute;
+  bottom: 17px;
+  left: 2px;
+  font-family: var(--steam-old-font);
+  pointer-events: none;
+  z-index: 10;
+  text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+}
+
+/* Exterior + StatTrak/Souvenir — top-right */
+.exteriorSTInfo {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  font-size: 0.8rem;
+  font-family: var(--steam-old-font);
+  pointer-events: none;
+  z-index: 10;
+  text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+}
+
+.exteriorIndicator { color: white; }
+.stattrakOrange { color: var(--steam-stattrak-orange); margin-right: 2px; }
+.souvenirYellow { color: var(--steam-souvenir-yellow); margin-right: 2px; }
+
+/* Sticker total price — below exterior, top-right */
+.stickerPrice {
+  position: absolute;
+  right: 2px;
+  top: 15px;
+  font-size: 0.6rem;
+  color: white;
+  font-family: var(--steam-old-font);
+  pointer-events: none;
+  z-index: 10;
+  text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+}
+
+/* Buff bid — secondary price, small, blue */
+.buffBidIndicator {
+  color: var(--steam-online-blue);
+  position: absolute;
+  bottom: 17px;
+  right: 2px;
+  font-size: 0.6rem;
+  font-family: var(--steam-old-font);
+  pointer-events: none;
+  z-index: 10;
+  text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+}
+
+/* Paint seed */
+.paintSeedIndicator {
+  color: white;
+  position: absolute;
+  bottom: 30px;
+  right: 2px;
+  font-size: 0.7rem;
+  font-family: var(--steam-old-font);
+  pointer-events: none;
+  text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+}
+
+/* Boosted price warning */
+.boostedPrice { color: red; }
+
+/* Contrasting background (optional toggle) */
+.contrastingBackground {
+  background-color: black;
+  padding: 1px;
+  border-radius: 4px;
+}
+
+/* Trade hold badge ("7d") — top-left corner */
+.perItemDate {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  font-size: 0.7rem;
+  font-family: var(--steam-old-font);
+  pointer-events: none;
+  z-index: 10;
+  text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+}
+.not_tradable { color: #bd4847; }
+.tradable { color: var(--steam-ingame-green); }
+
+/* cs2trader: selected item white border — MUST override colored borders */
+.item.activeInfo {
+  border-color: white !important;
+  outline: 2px solid white;
+  outline-offset: -2px;
+}
+
+/* Duplicate count badge */
+.csboard-duplicate-badge {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  background: rgba(79, 142, 247, 0.85);
+  color: white;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+  z-index: 100;
+  pointer-events: none;
+}
+
+/* ============================================================
+   cs2trader EXACT: P/L indicators
+   ============================================================ */
+
+.profit { color: var(--steam-ingame-green); }
+.loss { color: red; }
+
+/* P/L badge on trade offers list — top-right of .tradeoffer_items_ctn */
+.profitOrLoss,
+.profitOrLoss.contrastingBackground {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  z-index: 100;
+  padding: 4px 10px;
+  border: 1px solid var(--csb-hair);
+  border-top: 0;
+  border-right: 0;
+  border-radius: 0 0 0 8px;
+  background: var(--csb-surface);
+  color: var(--csb-fg-2);
+  font-family: var(--csb-font);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+.profitOrLoss.profit { color: var(--csb-pos-ink); }
+.profitOrLoss.loss { color: var(--csb-neg-ink); }
+
+/* ============================================================
+   cs2trader EXACT: Function bars
+   ============================================================ */
+
+#offer_function_bar { margin-top: -18px; margin-bottom: 2px; }
+.functionBarRow { height: 30px; font-size: 12px; color: #c6d4df; }
+.keyNumberInput { width: 50px; }
+.offer_action { margin-right: 10px; }
+.clickable { cursor: pointer; }
+.bold { font-weight: bold; }
+
+/* Selected items — cs2trader exact */
+.cstSelected { border: 1px dashed white !important; }
+
+/* Fix inventory item link overlap */
+a.inventory_item_link { top: 20px !important; }
+
+/* ============================================================
+   CSBOARD: Trade Board Banner
+   ============================================================ */
+
+.csboard-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+  border: 1px solid #4f8ef7;
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin: 12px 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: #e4e4e7;
+}
+
+.csboard-banner-icon { color: #4f8ef7; flex-shrink: 0; }
+
+.csboard-banner-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+.csboard-banner-content strong { color: #4f8ef7; font-size: 14px; }
+.csboard-banner-content a { color: #60a5fa; text-decoration: none; }
+.csboard-banner-content a:hover { text-decoration: underline; }
+
+.csboard-overpay { color: #22c55e; font-weight: 600; }
+
+.csboard-banner-status {
+  font-size: 11px;
+  color: #a1a1aa;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+/* ============================================================
+   CSBOARD: Valuation Banner (inventory page)
+   ============================================================ */
+
+/* Its parts are mounted at different moments (valuation, sorting, mass-sell);
+   `order` keeps them in one place whichever arrives first. */
+#csboard-header-bar { margin: 8px 0; }
+.csboard-valuation-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; order: 1; }
+.csboard-val-source { text-transform: none; }
+
+/* ============================================================
+   CSBOARD: Context Menu
+   ============================================================ */
+
+.csboard-context-menu {
+  position: fixed;
+  z-index: 10000;
+  background: #1b2838;
+  border: 1px solid #4c5866;
+  padding: 6px 0;
+  min-width: 180px;
+  font-size: 12px;
+  color: #c6d4df;
+  font-family: var(--steam-old-font);
+}
+.csboard-ctx-price { padding: 4px 12px; color: white; font-weight: bold; font-size: 13px; }
+.csboard-ctx-name { padding: 2px 12px; color: #8f98a0; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 250px; }
+.csboard-ctx-sep { height: 1px; background: #4c5866; margin: 4px 0; }
+.csboard-ctx-item { display: block; padding: 4px 12px; color: #c6d4df; text-decoration: none; cursor: pointer; }
+.csboard-ctx-item:hover { background: #2a475e; color: white; }
+.csboard-ctx-icon { display: inline-block; width: 14px; text-align: center; margin-right: 6px; font-weight: bold; }
+/* Buff favicon used inline by the CSFloat overlay only. The Steam content
+   scripts intentionally do NOT use this icon — their price overlays sit at
+   sub-10px font sizes and the icon ends up clipped by Steam's own card chrome. */
+.csboard-buff-ico {
+  width: 12px;
+  height: 12px;
+  vertical-align: -2px;
+  margin-right: 4px;
+  border-radius: 2px;
+  display: inline-block;
+  image-rendering: -webkit-optimize-contrast;
+}
+
+/* ============================================================
+   CSBOARD: Market Page
+   ============================================================ */
+
+#csboard-market-banner { margin: 8px 0 16px; }
+
+.csboard-market-banner-inner {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  background: #1b2838;
+  border: 1px solid #4c5866;
+  border-radius: 4px;
+  padding: 10px 16px;
+  font-family: var(--steam-old-font);
+  font-size: 13px;
+  color: #c6d4df;
+  flex-wrap: wrap;
+}
+
+.csboard-logo { font-size: 12px; font-weight: 800; color: #67c1f5; }
+.csboard-price-item { color: #8f98a0; }
+.csboard-price-item strong { color: #c6d4df; }
+.csboard-savings { color: var(--steam-ingame-green); font-weight: 600; font-size: 12px; }
+.csboard-view-btn { margin-left: auto; color: #67c1f5; text-decoration: none; font-weight: 600; font-size: 12px; }
+.csboard-view-btn:hover { text-decoration: underline; }
+
+/* Market listing labels */
+.csboard-listing-label {
+  display: inline-block;
+  font-family: var(--steam-old-font);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 3px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.csboard-listing-label.overpriced { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
+.csboard-listing-label.underpriced { background: rgba(34, 197, 94, 0.15); color: #22c55e; }
+.csboard-listing-label.fair { background: rgba(251, 191, 36, 0.15); color: #fbbf24; }
+
+/* ============================================================
+   CSBOARD: Trade Offers List
+   ============================================================ */
+
+/* Global summary bar: a .csb-bar plate; see the tokens block at the top. */
+
+/* ============================================================
+   CSBOARD: Trade Offer Page (single offer)
+   ============================================================ */
+
+/* Inventory totals on tab headers */
+.csboard-inv-total { font-family: var(--steam-old-font); }
+
+/* Trade totals in offer headers */
+.csboard-trade-total { font-weight: bold; }
+
+/* Trade summary — cs2trader #offerSummary style */
+#csboard-offer-summary {
+  padding-top: 10px;
+  text-align: center;
+  font-family: var(--steam-old-font);
+}
+.csboard-buff-summary {
+  margin-left: 10px;
+  font-size: 0.85em;
+  color: #8f98a0;
+}
+
+/* ============================================================
+   CSBOARD: Right Panel Upper Module (inventory item detail)
+   ============================================================ */
+.csboard-upper-module {
+  margin: 8px 0;
+  padding: 8px;
+  font-family: var(--steam-old-font);
+  font-size: 12px;
+  color: #c6d4df;
+}
+.csboard-detail-price {
+  color: white;
+  font-size: 14px;
+  margin: 4px 0;
+  font-family: var(--steam-old-font);
+}
+.csboard-detail-price strong { color: #67c1f5; }
+.csboard-detail-float {
+  color: #b3cae8;
+  font-size: 13px;
+  margin: 4px 0;
+}
+.csboard-detail-seed {
+  color: #8f98a0;
+  font-size: 12px;
+  margin: 2px 0;
+}
+.csboard-detail-trade {
+  font-size: 12px;
+  margin: 4px 0;
+}
+.csboard-stickers-container {
+  margin: 8px 0;
+}
+.csboard-stickers-title {
+  font-size: 12px;
+  color: #8f98a0;
+  margin-bottom: 4px;
+}
+.csboard-stickers-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.csboard-sticker-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 10px;
+  color: #c6d4df;
+}
+.csboard-sticker-slot img {
+  border-radius: 2px;
+}
+.csboard-sticker-slot img:hover {
+  transform: scale(1.5);
+}
+.csboard-sticker-price {
+  color: var(--steam-ingame-green);
+  font-size: 10px;
+}
+
+.csboard-accessory-price {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 2px 7px;
+  border: 1px solid rgba(102, 192, 244, 0.35);
+  border-radius: 999px;
+  background: rgba(23, 34, 46, 0.9);
+  color: #9ee6a7;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  vertical-align: middle;
+}
+
+.csboard-screenshot-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 3px;
+  background: #ff5b75;
+  color: #10151e !important;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  text-decoration: none;
+  vertical-align: middle;
+}
+
+.csboard-screenshot-inline {
+  margin-left: 8px;
+}
+
+/* A concurrently enabled store 1.1.18 build owns this legacy class and keeps
+   recreating it. Hide that transient row while v1.1.19 removes it. */
+.csboard-lookup-inline {
+  display: none !important;
+}
+
+/* Isolated from the 1.1.18 class so two enabled builds cannot delete each
+   other's anchors between pointerdown and click. */
+.csboard-marketplace-actions-v119 {
+  position: relative;
+  display: inline-flex;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 8px 0;
+  pointer-events: auto;
+  z-index: 2147483000;
+}
+
+.csboard-marketplace-action {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  box-sizing: border-box;
+  border: 1px solid #465468;
+  border-radius: 5px;
+  background: #2b3039;
+  color: #c7d5e0;
+  text-decoration: none;
+  z-index: 1;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.csboard-marketplace-action:hover {
+  border-color: currentColor;
+  background: #36404d;
+  transform: translateY(-1px);
+}
+
+.csboard-marketplace-action:focus-visible {
+  outline: 2px solid #67c1f5;
+  outline-offset: 2px;
+}
+
+.csboard-marketplace-action img {
+  display: block;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+
+.csboard-marketplace-action--buff {
+  color: #ffd866;
+}
+
+.csboard-marketplace-action--csfloat {
+  color: #7ec1ff;
+}
+
+.csboard-marketplace-action--csboard {
+  color: #9eff9e;
+}
+
+/* Doppler phase badge — top-left corner */
+.dopplerPhase {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  font-size: 10px;
+  font-weight: bold;
+  text-shadow: 0 0 3px #000, 0 0 6px #000;
+  z-index: 3;
+  pointer-events: none;
+}
+
+/* Pattern indicator (Fade %, Marble Fade, Case Hardened blue %) */
+.patternIndicator {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 11px;
+  font-weight: bold;
+  z-index: 3;
+  pointer-events: none;
+  font-family: var(--steam-old-font);
+}
+/* CSFloat exact: fade gradient */
+.patternIndicator.fadePercentage {
+  background-image: -webkit-linear-gradient(0deg, #d9bba5 0%, #e5903b 33%, #db5977 66%, #6775e1 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.patternIndicator.marbleFade {
+  color: white;
+}
+.patternIndicator.caseHardened {
+  color: deepskyblue;
+}
+
+/* Lookup links in right panel */
+.csboard-lookup-links {
+  margin: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.csboard-lookup-link {
+  display: block;
+  color: #67c1f5 !important;
+  text-decoration: none !important;
+  font-size: 12px;
+  padding: 3px 0;
+  font-family: var(--steam-old-font);
+}
+.csboard-lookup-link:hover {
+  color: #fff !important;
+  text-decoration: underline !important;
+}
+
+/* Sorting bar */
+#csboard-inv-sorting { display: inline-flex; align-items: center; gap: 6px; order: 2; margin-left: auto; }
+
+/* Item marketplace links (hover overlay on trade_item) */
+.csboard-item-links {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: none;
+  justify-content: center;
+  gap: 4px;
+  background: rgba(0,0,0,0.9);
+  padding: 2px;
+  z-index: 200;
+}
+.trade_item:hover .csboard-item-links {
+  display: flex;
+}
+.csboard-item-link {
+  color: #67c1f5;
+  font-size: 9px;
+  font-family: var(--steam-old-font);
+  text-decoration: none;
+  padding: 1px 4px;
+  border-radius: 2px;
+}
+.csboard-item-link:hover {
+  background: rgba(103,193,245,0.2);
+  color: white;
+}
+
+/* Loading indicator */
+.csboard-loading {
+  color: #67c1f5;
+  font-size: 11px;
+  animation: csboard-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes csboard-pulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+
+/* Market search price overlay */
+.csboard-search-price {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--steam-old-font);
+  font-size: 11px;
+  margin-left: 8px;
+}
+.csboard-search-buff { color: #fbbf24; }
+.csboard-search-deal {
+  background: rgba(34, 197, 94, 0.15);
+  color: #22c55e;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+/* Trade history prices */
+.csboard-history-price {
+  font-family: var(--steam-old-font);
+  font-size: 10px;
+  color: #8f98a0;
+  display: block;
+  margin-top: 2px;
+}
+
+/* Profile inventory value */
+.csboard-profile-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: #1b2838;
+  border: 1px solid #4c5866;
+  border-radius: 4px;
+  padding: 8px 14px;
+  font-family: var(--steam-old-font);
+  font-size: 12px;
+  color: #c6d4df;
+  margin: 4px 0;
+}
+
+/* ============================================================
+   Sell UI — inventory detail panel + mass-sell toolbar
+   csboard's own surface and buttons; the shared control rules
+   are in the tokens block at the top of this file.
+   ============================================================ */
+
+.csboard-sell-panel {
+  margin: 8px 0;
+  padding: 10px;
+  border: 1px solid var(--csb-hair);
+  border-radius: 8px;
+  background: var(--csb-surface);
+  font-family: var(--csb-font);
+  font-size: 12px;
+  color: var(--csb-fg-2);
+}
+
+.csboard-sell-header {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--csb-fg-3);
+  margin-bottom: 8px;
+}
+
+.csboard-sell-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.csboard-sell-btn { min-height: 32px; padding: 6px 12px; }
+.csboard-sell-btn strong { color: #ffffff; font-variant-numeric: tabular-nums; }
+
+.csboard-sell-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Instant sell takes the money now: the site's positive wash. */
+.csboard-sell-btn.instant {
+  border-color: rgba(46, 212, 122, 0.3);
+  background-color: rgba(46, 212, 122, 0.12);
+  color: var(--csb-pos-ink);
+}
+.csboard-sell-btn.instant:hover:not(:disabled) { background-color: rgba(46, 212, 122, 0.2); }
+
+.csboard-sell-note {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--csb-fg-2);
+}
+
+/* Mass-sell toolbar (inventory header bar) */
+
+.csboard-mass-bar {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  order: 3;
+  font-family: var(--csb-font);
+  font-size: 12px;
+  color: var(--csb-fg-2);
+}
+
+.csboard-mass-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* `display` above outranks the browser's own [hidden] rule: without this the
+   selection actions showed before "Select to sell" was ever pressed. */
+.csboard-mass-group[hidden] { display: none; }
+
+.csboard-mass-btn.active {
+  border-color: rgba(79, 142, 247, 0.4);
+  background-color: rgba(79, 142, 247, 0.16);
+  color: var(--csb-info-ink);
+}
+
+.csboard-mass-count { padding: 0 4px; color: var(--csb-fg-2); font-variant-numeric: tabular-nums; }
+/* "nothing selected" says nothing until selecting has begun. */
+#csboard-mass-toggle:not(.active) + .csboard-mass-count { display: none; }
+
+.item.app730.csboard-mass-selected {
+  outline: 2px solid #ffb54d;
+  outline-offset: -2px;
+  box-shadow: 0 0 0 2px rgba(255, 181, 77, 0.35);
+}
+
+/* Toasts + undo */
+
+.csboard-sell-toasts {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2147483000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(420px, calc(100vw - 32px));
+}
+
+.csboard-sell-toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--csb-hair);
+  border-left-width: 3px;
+  border-radius: 8px;
+  background: var(--csb-surface);
+  font-family: var(--csb-font);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--csb-fg);
+  box-shadow: 0 18px 36px -16px rgba(0, 0, 0, 0.8), 0 4px 12px rgba(0, 0, 0, 0.28);
+}
+
+.csboard-sell-toast.info { border-left-color: var(--csb-brand); }
+.csboard-sell-toast.ok { border-left-color: var(--csb-pos-ink); }
+.csboard-sell-toast.err { border-left-color: var(--csb-neg-ink); }
+
+.csboard-sell-undo {
+  margin-left: auto;
+  min-height: 28px;
+  flex-shrink: 0;
+}
+.csboard-sell-undo:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* ============================================================
+   Market home (/market/) — totals, scan, flagged listings
+   ============================================================ */
+
+.csboard-market-home {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid #4c5866;
+  border-radius: 4px;
+  background: #1b2838;
+  font-family: var(--steam-old-font);
+  font-size: 12px;
+  color: #c6d4df;
+}
+
+.csboard-mh-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.csboard-mh-row + .csboard-mh-row {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #2f3d4c;
+}
+
+.csboard-mh-stat { color: #9aa8b5; }
+.csboard-mh-stat strong { color: #dfe8f2; }
+.csboard-mh-net { color: var(--steam-ingame-green); }
+
+.csboard-mh-label { color: #9aa8b5; display: inline-flex; align-items: center; gap: 6px; }
+
+.csboard-mh-status { color: #9aa8b5; }
+.csboard-mh-status.ok { color: var(--steam-ingame-green); }
+.csboard-mh-status.err { color: #e46a5f; }
+
+.csboard-mh-diff {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.csboard-mh-diff.over { background: rgba(228, 106, 95, 0.16); color: #e46a5f; }
+.csboard-mh-diff.under { background: rgba(111, 191, 91, 0.16); color: #6fbf5b; }
+.csboard-mh-diff.neutral { background: rgba(154, 168, 181, 0.16); color: #9aa8b5; }
+
+.market_listing_row.csboard-mh-flagged {
+  box-shadow: inset 3px 0 0 #e46a5f;
+}
+
+.market_listing_row.csboard-mh-removed {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+/* Order book row on the listing page banner */
+
+.csboard-orderbook {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  width: 100%;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #2f3d4c;
+}
+
+.csboard-orderbook .csboard-net { color: var(--steam-ingame-green); }
+
+@media (prefers-reduced-motion: reduce) {
+  .csboard-sell-toast { box-shadow: none; }
+  .csb-btn, .csb-select, .csboard-save-sort, .csboard-mass-btn, .csboard-sell-btn, .csboard-sell-undo { transition: none; }
+}
+
+/* --- 3D inspect ---------------------------------------------------------
+   A native <dialog> so the viewer lands in the top layer: Steam's own item
+   popup carries a very high z-index and would otherwise cover it. */
+.csboard-inspect3d {
+  position: fixed;
+  inset: 6vh 6vw;
+  display: flex;
+  flex-direction: column;
+  width: 88vw;
+  max-width: none;
+  height: 88vh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid rgba(102, 192, 244, 0.35);
+  border-radius: 4px;
+  background: #10151e;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+}
+
+.csboard-inspect3d::backdrop {
+  background: rgba(0, 0, 0, 0.72);
+}
+
+.csboard-inspect3d__bar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 6px 0 14px;
+  background: #17222e;
+  border-bottom: 1px solid rgba(102, 192, 244, 0.2);
+}
+
+.csboard-inspect3d__title {
+  overflow: hidden;
+  color: #d6d7d8;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 44px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.csboard-inspect3d__close {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #8fa3b8;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 44px;
+}
+
+.csboard-inspect3d__close:hover,
+.csboard-inspect3d__close:focus-visible {
+  color: #ff5b75;
+  outline: none;
+}
+
+.csboard-inspect3d__close:focus-visible {
+  box-shadow: inset 0 0 0 2px rgba(102, 192, 244, 0.75);
+}
+
+.csboard-inspect3d__frame {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  background: #10151e;
+}
+
+/* ============================================================
+   P2P scam guard: an incoming offer asking for an item sold on
+   csboard, from someone who is not its buyer.
+   Drawn only on offers the background flagged; see
+   content-scripts/steam/p2p-scam-warning.ts.
+   ============================================================ */
+
+.csboard-scam-warning {
+  margin: 0 0 10px;
+  padding: 14px 16px;
+  border: 2px solid #e46a5f;
+  border-radius: 4px;
+  background: #3b1a1a;
+  color: #f4dcda;
+  font-family: var(--steam-old-font);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.csboard-scam-warning strong {
+  display: block;
+  margin-bottom: 6px;
+  color: #ff8a80;
+  font-size: 17px;
+}
+
+.csboard-scam-warning p { margin: 0; }
+
+/* Above the Accept button after the first, swallowed click. */
+.csboard-scam-confirm-hint {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border-radius: 3px;
+  background: #e46a5f;
+  color: #ffffff;
+  font-family: var(--steam-old-font);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* Offers list: frame without changing the row's size. */
+.csboard-scam-offer {
+  box-shadow: 0 0 0 2px #e46a5f;
+  border-radius: 3px;
+}
+
+.csboard-scam-offer-label {
+  padding: 5px 10px;
+  background: #e46a5f;
+  color: #ffffff;
+  font-family: var(--steam-old-font);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: help;
+}

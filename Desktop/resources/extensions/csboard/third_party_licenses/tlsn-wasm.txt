@@ -1,0 +1,5 @@
+tlsn-wasm 0.1.0-alpha.15 (MIT OR Apache-2.0)
+
+Shipped unmodified under vendor/tlsn-wasm/. Upstream publishes no license text in the
+package; the license expression above is the one declared in its package.json.
+Source: https://github.com/tlsnotary/tlsn.git

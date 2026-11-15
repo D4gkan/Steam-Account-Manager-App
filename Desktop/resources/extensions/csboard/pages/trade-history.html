@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CSBOARD · Trade history</title>
+  <style>
+    /* The palette, radii and type are csboard.com's own tokens (the site's
+       app/globals.css). The page is the site's surface in a browser tab, so it
+       reads as csboard rather than as a Steam skin (owner, 2026-11-15). */
+    :root {
+      color-scheme: dark;
+      --canvas: #0f1421;
+      --surface: #161c2b;
+      --raised: #1e2435;
+      --raised-2: #262d3e;
+      --line: #353b4d;
+      --hair: rgba(255, 255, 255, 0.06);
+      --fg: #e7e8ec;
+      --fg-2: #b1b3ba;
+      --fg-3: #888b96;
+      --brand: #4f8ef7;
+      --brand-hover: #3b7ff5;
+      --pos: #2ed47a;
+      --pos-ink: #5ce09b;
+      --neg: #f04848;
+      --neg-ink: #f4837d;
+      --info-ink: #9cc0f7;
+      --radius: 6px;
+      --radius-lg: 8px;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: var(--canvas);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      font-size: 13px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .page { max-width: 1280px; margin: 0 auto; padding: 20px 24px 48px; }
+    .num { font-variant-numeric: tabular-nums; }
+    .pos { color: var(--pos-ink); }
+    .neg { color: var(--neg-ink); }
+    .flat { color: var(--fg-2); }
+
+    /* ---- top bar ---- */
+    .top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+    .brand { display: flex; align-items: baseline; gap: 10px; margin-right: auto; }
+    .wordmark { font-size: 15px; font-weight: 800; letter-spacing: 0.04em; color: var(--brand); }
+    .title { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+
+    .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .field { display: inline-flex; align-items: center; gap: 8px; color: var(--fg-3); font-size: 12px; }
+
+    select, button { font: inherit; color: inherit; }
+    select {
+      appearance: none;
+      height: 32px;
+      padding: 0 30px 0 10px;
+      border: 1px solid var(--hair);
+      border-radius: var(--radius);
+      background-color: var(--raised);
+      background-image:
+        linear-gradient(45deg, transparent 50%, var(--fg-3) 50%),
+        linear-gradient(135deg, var(--fg-3) 50%, transparent 50%);
+      background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%;
+      background-size: 5px 5px;
+      background-repeat: no-repeat;
+      color: var(--fg);
+      font-weight: 600;
+      cursor: pointer;
+    }
+    select:hover { background-color: var(--raised-2); }
+
+    .btn {
+      height: 32px;
+      padding: 0 14px;
+      border: 1px solid var(--hair);
+      border-radius: var(--radius);
+      background: var(--raised);
+      color: var(--fg);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 120ms ease;
+    }
+    .btn:hover:not(:disabled) { background: var(--raised-2); }
+    .btn:disabled { opacity: 0.5; cursor: default; }
+    .btn.primary { border-color: transparent; background: var(--brand); color: #fff; }
+    .btn.primary:hover:not(:disabled) { background: var(--brand-hover); }
+
+    select:focus-visible, .btn:focus-visible, a:focus-visible, .switch input:focus-visible + .track {
+      outline: 2px solid var(--brand);
+      outline-offset: 2px;
+    }
+
+    .switch { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 8px;
+      border: 1px solid var(--hair); border-radius: var(--radius); background: var(--raised);
+      color: var(--fg-2); font-size: 12px; font-weight: 600; cursor: pointer; user-select: none; }
+    .switch input { position: absolute; opacity: 0; pointer-events: none; }
+    .track { position: relative; width: 26px; height: 16px; border-radius: 8px; background: var(--line);
+      transition: background-color 120ms ease; flex-shrink: 0; }
+    .track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px;
+      border-radius: 50%; background: var(--fg); transition: transform 120ms ease; }
+    .switch input:checked + .track { background: var(--brand); }
+    .switch input:checked + .track::after { transform: translateX(10px); }
+
+    /* ---- KPI tiles ---- */
+    .kpis { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 10px; margin-bottom: 20px; }
+    .kpi { padding: 14px 16px; border: 1px solid var(--hair); border-radius: var(--radius-lg); background: var(--surface); min-width: 0; }
+    .kpi-label { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-3); }
+    .kpi-value { margin-top: 6px; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .kpi.lead .kpi-value { font-size: 32px; }
+    .kpi-sub { margin-top: 4px; font-size: 12px; color: var(--fg-3); min-height: 17px; }
+
+    /* ---- day groups ---- */
+    .day { display: flex; align-items: baseline; gap: 10px; margin: 22px 2px 8px; }
+    .day:first-child { margin-top: 0; }
+    .day-date { font-size: 13px; font-weight: 700; }
+    .day-count { font-size: 12px; color: var(--fg-3); }
+    .day-pl { margin-left: auto; font-size: 13px; font-weight: 700; }
+
+    /* ---- one trade ---- */
+    .trade { border: 1px solid var(--hair); border-radius: var(--radius-lg); background: var(--surface); margin-bottom: 8px; }
+    .trade-head { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-bottom: 1px solid var(--hair); }
+    .trade-time { font-weight: 700; }
+    .trade-partner { color: var(--fg-3); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .trade-partner a { color: var(--fg-2); text-decoration: none; }
+    .trade-partner a:hover { color: var(--info-ink); }
+    .pl { margin-left: auto; display: inline-flex; align-items: baseline; gap: 6px; padding: 3px 9px;
+      border-radius: var(--radius); background: var(--raised); font-weight: 700; white-space: nowrap; }
+    .pl.pos { background: rgba(46, 212, 122, 0.12); }
+    .pl.neg { background: rgba(232, 69, 63, 0.14); }
+    .pl small { font-size: 11px; font-weight: 600; opacity: 0.8; }
+
+    .sides { display: grid; grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr); padding: 12px 14px 14px; }
+    .side-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 8px; font-size: 11px; font-weight: 600;
+      letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-3); }
+    .side-head b { color: var(--fg-2); font-weight: 600; }
+    .side-total { margin-left: auto; font-size: 13px; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--fg); }
+    .swap { display: flex; align-items: center; justify-content: center; color: var(--line); }
+    .swap svg { width: 16px; height: 16px; }
+
+    .items { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; }
+    .none { padding: 14px 0; color: var(--fg-3); font-size: 12px; }
+
+    .item { --rar: var(--line); display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 10px 6px 6px;
+      border-radius: var(--radius); background: var(--raised); }
+    .thumb { position: relative; width: 52px; height: 44px; flex-shrink: 0; border-radius: 4px;
+      background: radial-gradient(ellipse 80% 75% at 50% 50%, var(--raised-2) 0%, var(--surface) 100%);
+      box-shadow: inset 0 -2px 0 var(--rar); }
+    .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .item-info { min-width: 0; flex: 1; }
+    .item-name { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .item-sub { display: flex; align-items: center; gap: 4px; margin-top: 1px; min-width: 0; font-size: 11px; color: var(--fg-2); }
+    .item-skin { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .item-price { margin-top: 2px; font-size: 12px; font-weight: 700; }
+    .item-price.missing { color: var(--fg-2); font-weight: 500; }
+
+    .chip { flex-shrink: 0; padding: 0 5px; border-radius: 3px; background: var(--raised-2); color: var(--fg-2);
+      font-size: 10px; font-weight: 700; line-height: 15px; letter-spacing: 0.02em; }
+    .chip.phase { background: rgba(79, 142, 247, 0.18); color: var(--info-ink); }
+    .chip.gem-RB { background: rgba(232, 69, 63, 0.2); color: var(--neg-ink); }
+    .chip.gem-SH { background: rgba(79, 142, 247, 0.28); color: #bcd5fb; }
+    .chip.gem-EM { background: rgba(46, 212, 122, 0.18); color: var(--pos-ink); }
+    .chip.gem-BP { background: rgba(160, 120, 240, 0.22); color: #c9b4f7; }
+    .chip.qty { background: transparent; color: var(--fg-2); padding: 0; }
+
+    /* ---- states ---- */
+    .state { padding: 56px 16px; border: 1px dashed var(--line); border-radius: var(--radius-lg); text-align: center; color: var(--fg-3); }
+    .state.error { color: var(--neg-ink); border-color: rgba(232, 69, 63, 0.35); }
+    .skeleton { height: 118px; border-radius: var(--radius-lg); margin-bottom: 8px;
+      background: linear-gradient(100deg, var(--surface) 30%, var(--raised) 50%, var(--surface) 70%);
+      background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
+    @keyframes shimmer { to { background-position: -200% 0; } }
+
+    .more { display: flex; justify-content: center; margin-top: 16px; }
+    .more .btn { height: 36px; padding: 0 22px; }
+
+    @media (max-width: 900px) {
+      .kpis { grid-template-columns: 1fr 1fr; }
+      .sides { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
+      .swap { height: 24px; transform: rotate(90deg); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .skeleton { animation: none; }
+      .btn, .track, .track::after { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="top">
+      <div class="brand">
+        <span class="wordmark">CSBOARD</span>
+        <h1 class="title">Trade history</h1>
+      </div>
+      <div class="controls">
+        <label class="field">Per page
+          <select id="pageSize">
+            <option value="25">25</option>
+            <option value="50" selected>50</option>
+            <option value="100">100</option>
+          </select>
+        </label>
+        <label class="switch">
+          <input type="checkbox" id="excludeEmpty" checked>
+          <span class="track"></span>
+          Two-sided only
+        </label>
+        <button id="refreshBtn" class="btn primary">Refresh</button>
+      </div>
+    </header>
+
+    <section class="kpis" id="summary" aria-live="polite"></section>
+
+    <main id="trades"></main>
+
+    <div class="more">
+      <button id="loadMoreBtn" class="btn" style="display:none">Load more</button>
+    </div>
+  </div>
+
+  <script src="trade-history-page.js"></script>
+</body>
+</html>

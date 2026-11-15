@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>csboard</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<!--
+  Inline English is the fallback, not a placeholder.
+
+  Every string a locale can replace carries `data-i18n`, and the popup script
+  overwrites it on load. Leaving the English text in the markup means a popup
+  whose script failed to run is still a readable panel instead of a blank one.
+-->
+<body>
+  <div id="app">
+    <header class="header">
+      <span class="logo">csboard</span>
+      <div class="header-right">
+        <span class="connection-pill" aria-live="polite">
+          <span id="status-dot" class="status-dot offline" aria-hidden="true"></span>
+          <span id="connection-label" data-i18n="status.checking">Checking…</span>
+        </span>
+        <select id="language-select" class="lang-select" data-i18n-label="lang.label">
+          <option value="auto" data-i18n="lang.auto">Auto</option>
+          <option value="en">English</option>
+          <option value="ru">Русский</option>
+        </select>
+      </div>
+    </header>
+
+    <main>
+      <!--
+        First, and only while it is true: without a Steam login in this browser
+        the extension can neither send an item nor tell csboard it is alive, so
+        selling on the site stops and nothing else here would say why.
+      -->
+      <section id="steam-session-alert" class="card steam-alert hidden" role="alert" aria-labelledby="steam-session-title">
+        <h2 id="steam-session-title" class="card-title" data-i18n="steamSession.title">Log into Steam in this browser</h2>
+        <p class="supporting-text" data-i18n="steamSession.body">The extension sends and checks trades through this browser's Steam login.</p>
+        <a id="steam-login-btn" class="btn btn-primary btn-compact" href="https://steamcommunity.com/login/home/" target="_blank" rel="noopener noreferrer" data-i18n="steamSession.action">Log into Steam</a>
+      </section>
+
+      <!--
+        CSFloat's one-time grant: with *.steampowered.com the worker renews an
+        expired Steam login by itself, no tab and no clicks. Hidden once granted.
+      -->
+      <section id="steam-refresh-card" class="card hidden" aria-labelledby="steam-refresh-title">
+        <h2 id="steam-refresh-title" class="card-title" data-i18n="steamRefresh.title">Keep Steam signed in</h2>
+        <p class="supporting-text" data-i18n="steamRefresh.body">Allow access to steampowered.com and the extension renews your Steam login by itself when it expires.</p>
+        <button id="steam-refresh-btn" class="btn btn-primary btn-compact" type="button" data-i18n="steamRefresh.action">Allow</button>
+      </section>
+
+      <section class="card account-card" aria-label="csboard account">
+        <span id="user-avatar-fallback" class="avatar avatar-fallback" aria-hidden="true">?</span>
+        <img id="user-avatar" class="avatar avatar-image hidden" alt="" referrerpolicy="no-referrer">
+        <span id="user-name" class="user-name" data-i18n="status.checking">Checking…</span>
+        <span id="user-badge" class="badge hidden" data-i18n="account.premium">Premium</span>
+        <a id="login-btn" class="btn btn-secondary btn-compact" href="#" target="_blank" rel="noopener noreferrer" data-i18n="account.open">Open csboard</a>
+      </section>
+
+      <!--
+        One row per site, no supporting prose.
+
+        This replaced a master switch plus two per-site rows that each explained
+        themselves in a sentence: the switch label already says which site it
+        governs, and a seller reading three site names picks the one he means
+        faster than he reads three descriptions of it.
+      -->
+      <section class="card" aria-labelledby="sites-heading">
+        <p id="sites-heading" class="eyebrow" data-i18n="sites.eyebrow">Show csboard on</p>
+        <div class="toggle-list">
+          <label class="toggle-row">
+            <span class="setting-title" data-i18n="sites.steam">Steam</span>
+            <span class="switch">
+              <input id="steam-overlay-toggle" type="checkbox" disabled>
+              <span class="switch-track" aria-hidden="true"></span>
+            </span>
+          </label>
+          <label class="toggle-row">
+            <span class="setting-title" data-i18n="sites.csfloat">CSFloat</span>
+            <span class="switch">
+              <input id="csfloat-overlay-toggle" type="checkbox" disabled>
+              <span class="switch-track" aria-hidden="true"></span>
+            </span>
+          </label>
+          <label class="toggle-row">
+            <span class="setting-title" data-i18n="sites.buff">Buff163</span>
+            <span class="switch">
+              <input id="betterbuff-toggle" type="checkbox" disabled>
+              <span class="switch-track" aria-hidden="true"></span>
+            </span>
+          </label>
+        </div>
+
+        <!--
+          Sale alerts leave the browser and land on the operating system, so
+          they stay a separate consent rather than riding on a site toggle.
+        -->
+        <label class="setting-row">
+          <span class="setting-title" data-i18n="notifications.sales">Sale alerts</span>
+          <span class="switch">
+            <input id="sales-notifications-toggle" type="checkbox" disabled>
+            <span class="switch-track" aria-hidden="true"></span>
+          </span>
+        </label>
+
+        <!--
+          Acts on the user's Steam account, so it is his switch and it starts
+          off. Only offers that take nothing are ever accepted.
+        -->
+        <label class="setting-row">
+          <span>
+            <span class="setting-title" data-i18n="gifts.title">Accept gifts</span>
+            <span class="setting-description" data-i18n="gifts.hint">Your csboard purchases, while this browser is open.</span>
+          </span>
+          <span class="switch">
+            <input id="gift-accept-toggle" type="checkbox" disabled>
+            <span class="switch-track" aria-hidden="true"></span>
+          </span>
+        </label>
+      </section>
+
+      <section class="card" aria-labelledby="prices-heading">
+        <div class="section-heading-row">
+          <h2 id="prices-heading" class="card-title" data-i18n="prices.title">Prices</h2>
+          <button id="sync-preferences-btn" class="text-button" type="button" data-i18n="prices.pull">Sync</button>
+        </div>
+
+        <div class="field-grid">
+          <label class="field" for="currency-select">
+            <span class="field-label" data-i18n="prices.currency">Currency</span>
+            <select id="currency-select" disabled>
+              <option value="USD">USD — $</option>
+              <option value="EUR">EUR — €</option>
+              <option value="GBP">GBP — £</option>
+              <option value="CNY">CNY — ¥</option>
+              <option value="RUB">RUB — ₽</option>
+              <option value="UAH">UAH — ₴</option>
+              <option value="BRL">BRL — R$</option>
+              <option value="TRY">TRY — ₺</option>
+              <option value="PLN">PLN — zł</option>
+              <option value="KZT">KZT — ₸</option>
+              <option value="CAD">CAD — C$</option>
+              <option value="AUD">AUD — A$</option>
+              <option value="JPY">JPY — ¥</option>
+              <option value="KRW">KRW — ₩</option>
+              <option value="INR">INR — ₹</option>
+            </select>
+          </label>
+
+          <label class="field" for="price-source-select">
+            <span class="field-label" data-i18n="prices.source">Source</span>
+            <select id="price-source-select" disabled>
+              <option value="buff163">Buff163 Ask</option>
+              <option value="buff163_buy">Buff163 Buy</option>
+              <option value="steam">Steam</option>
+              <option value="skinport">Skinport</option>
+              <option value="dmarket">DMarket</option>
+              <option value="csfloat">CSFloat</option>
+              <option value="youpin">YouPin</option>
+              <option value="lisskins">Lisskins</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="setting-row">
+          <span>
+            <span class="setting-title" data-i18n="prices.follow">Follow csboard settings</span>
+            <span id="preference-sync-status" class="setting-description"></span>
+          </span>
+          <span class="switch">
+            <input id="sync-preferences-toggle" type="checkbox" disabled>
+            <span class="switch-track" aria-hidden="true"></span>
+          </span>
+        </label>
+
+        <div class="card-footer">
+          <span class="footer-status">
+            <span id="prices-count">—</span>
+            <span id="prices-updated" class="setting-description"></span>
+          </span>
+          <button id="refresh-prices-btn" class="btn btn-secondary btn-compact" type="button" data-i18n="prices.refresh">Refresh</button>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="portfolio-heading">
+        <div class="section-heading-row">
+          <div>
+            <p class="eyebrow" data-i18n="portfolio.eyebrow">CSFolder</p>
+            <h2 id="portfolio-heading" class="card-title" data-i18n="portfolio.title">Portfolio sync</h2>
+          </div>
+          <span id="portfolio-state-badge" class="state-badge neutral" data-i18n="portfolio.badge.checking">Checking</span>
+        </div>
+
+        <p id="portfolio-summary" class="supporting-text" data-i18n="portfolio.state.checking">Checking pairing…</p>
+        <p id="portfolio-account" class="mono-detail hidden"></p>
+
+        <!--
+          Pairing happens on the website in one click. The code field that used
+          to live here asked the user to fetch a 5-minute string from CSFolder
+          and retype it into a browser popup, for a handshake the site now does
+          by itself.
+        -->
+        <p id="pair-prompt" class="pair-help hidden">
+          <a class="text-button" href="https://csfolder.com/portfolio?utm_source=csboard_extension&amp;utm_medium=pairing" target="_blank" rel="noopener noreferrer" data-i18n="portfolio.pairLink">Pair in your CSFolder portfolio</a>
+        </p>
+
+        <!--
+          Collapsed, but still the last thing above the consent control.
+
+          Every fact the store listing and PRIVACY.md disclose is inside it,
+          unchanged; what went is the five-sentence version that pushed the
+          switch it belongs to off the visible panel. A disclosure nobody scrolls
+          past is not more honest than one they can open in place.
+        -->
+        <details class="privacy-disclosure">
+          <summary data-i18n="portfolio.disclosure.summary">What gets uploaded</summary>
+          <p data-i18n="portfolio.disclosure.body">Uploaded when you switch it on: inventory facts and up to 100 most recent Steam trades from the sources you pick, plus, for accepted offers from the last 30 days, a completed trade ID and an optional Buff163 or CSFloat hint. Never uploaded: active offers, raw Steam notes, Steam Market history, Steam credentials. Automatic sync runs about once per hour.</p>
+        </details>
+
+        <label id="portfolio-enable-row" class="setting-row hidden">
+          <span class="setting-title" data-i18n="portfolio.enable">Upload portfolio</span>
+          <span class="switch">
+            <input id="portfolio-sync-toggle" type="checkbox" disabled>
+            <span class="switch-track" aria-hidden="true"></span>
+          </span>
+        </label>
+
+        <fieldset id="portfolio-sources" class="source-list" disabled>
+          <legend class="sr-only" data-i18n="portfolio.sources.legend">Portfolio data sources</legend>
+          <label class="source-row">
+            <span>
+              <span class="setting-title" data-i18n="portfolio.sources.inventory">Inventory</span>
+              <span id="source-inventory-status" class="setting-description"></span>
+            </span>
+            <input id="source-inventory" type="checkbox" data-source="inventory">
+          </label>
+          <label class="source-row">
+            <span>
+              <span class="setting-title" data-i18n="portfolio.sources.tradeHistory">Trade history</span>
+              <span id="source-trade-history-status" class="setting-description"></span>
+            </span>
+            <input id="source-trade-history" type="checkbox" data-source="tradeHistory">
+          </label>
+        </fieldset>
+
+        <div id="portfolio-metrics" class="metrics hidden">
+          <div>
+            <span class="metric-label" data-i18n="portfolio.metric.lastOk">Last ok</span>
+            <span id="portfolio-last-success" class="metric-value">—</span>
+          </div>
+          <div>
+            <span class="metric-label" data-i18n="portfolio.metric.lastTry">Last try</span>
+            <span id="portfolio-last-attempt" class="metric-value">—</span>
+          </div>
+          <div>
+            <span class="metric-label" data-i18n="portfolio.metric.queued">Queued</span>
+            <span id="portfolio-queued" class="metric-value">0</span>
+          </div>
+        </div>
+
+        <div id="portfolio-actions" class="button-row hidden">
+          <button id="sync-portfolio-btn" class="btn btn-primary" type="button" data-i18n="portfolio.syncNow">Sync now</button>
+          <button id="unpair-device-btn" class="btn btn-danger-quiet" type="button" data-i18n="portfolio.unpair">Unpair</button>
+        </div>
+      </section>
+
+      <div id="popup-notice" class="notice hidden" role="status" aria-live="polite"></div>
+    </main>
+  </div>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

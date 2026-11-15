@@ -1,6 +1,6 @@
 {
   "checkedAt": "2026-09-07T19:43:19.406Z",
-  "verification": "All eight assets inspected and loaded on Windows; publisher authenticity and authenticated functionality unverified",
+  "verification": "All eight assets inspected and loaded on Windows; publisher authenticity and authenticated functionality unverified; CSBoard assets and CRX3 publisher signature verified separately; Windows runtime loading of CSBoard not yet tested",
   "packages": [
     {
       "key": "betterfloat",
@@ -85,6 +85,20 @@
       "digest": "5450d787f6299682311849b59cf18d97063d8aab5f7dbd8396ea4614511b6576",
       "packageRelativePath": "csgoempire-quick-buy",
       "compatibilityStatus": "installed"
+    },
+    {
+      "key": "csboard",
+      "expectedLegacyId": "lbaohfibjjcofpfcljmmffenioebpipl",
+      "actualId": "lbaohfibjjcofpfcljmmffenioebpipl",
+      "version": "1.1.40",
+      "source": "publisher-package",
+      "digest": "de6a2cad02293f55d0cd1fd9cee6398143094fca8a8286be0270b6b208f425e0",
+      "packageRelativePath": "csboard",
+      "compatibilityStatus": "installed",
+      "sourceUrl": "https://chromewebstore.google.com/detail/csboard-tool-for-cs2-trad/lbaohfibjjcofpfcljmmffenioebpipl",
+      "verifiedAt": "2026-11-15T13:33:53.960Z",
+      "signatureVerification": "CRX3 publisher signature verified; key hash matches official Web Store ID; publisher public key added to manifest to preserve ID",
+      "crxSha256": "b58ba9bd64902beb729881061dbdd62d6ac7863cb585c9cc8c2da0c21ea0f1c7"
     }
   ]
 }

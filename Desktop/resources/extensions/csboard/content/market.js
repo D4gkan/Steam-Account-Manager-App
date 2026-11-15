@@ -1,0 +1,1183 @@
+(() => {
+  // src/shared/types.ts
+  var MarketHashName = (v) => v;
+  var STORAGE_KEYS = {
+    // No AUTH_TOKEN — we use cookie-based auth (credentials: 'include')
+    USER_DATA: "csboard_user_data",
+    PRICE_CACHE: "csboard_price_cache",
+    SETTINGS: "csboard_settings",
+    PENDING_VERIFICATIONS: "csboard_pending_verifications",
+    LAST_SEEN_BOARD: "csboard_last_seen_board",
+    STORAGE_VERSION: "csboard_storage_version",
+    // P2P active trades — polled by alarm for status changes
+    P2P_ACTIVE_TRADES: "csboard_p2p_active_trades",
+    // CS2 wear/pattern per asset id, so a reloaded page does not re-read a
+    // partner's whole Steam inventory for floats it already knows
+    ASSET_PROPERTY_CACHE: "csboard_asset_property_cache"
+  };
+  var DEFAULT_SETTINGS = {
+    enhancementsEnabled: true,
+    salesNotifications: true,
+    autoAcceptGifts: false,
+    showPriceOverlays: true,
+    showFloatValues: true,
+    notifyNewBoards: true,
+    priceSource: "buff163",
+    currency: "USD",
+    showBuffBuyOrder: true,
+    checkBoardsIntervalMinutes: 1,
+    followCsboardSettings: true,
+    showOnSteam: true,
+    showCsboardPricesOnCsfloat: true,
+    showBetterBuffOnBuff: false,
+    portfolioSyncEnabled: false,
+    portfolioSources: {
+      inventory: false,
+      tradeOffers: false,
+      tradeHistory: false,
+      marketHistory: false
+    }
+  };
+  var CSBoardError = class extends Error {
+    constructor(message, code, retryable = false, context) {
+      super(message);
+      this.code = code;
+      this.retryable = retryable;
+      this.context = context;
+      this.name = "CSBoardError";
+    }
+  };
+
+  // src/shared/result.ts
+  function Ok(value) {
+    return { ok: true, value };
+  }
+  function Err(error) {
+    return { ok: false, error };
+  }
+  function Fail(message, code, retryable = false, context) {
+    return Err(new CSBoardError(message, code, retryable, context));
+  }
+
+  // src/shared/logger.ts
+  var LOG_LEVEL_PRIORITY = {
+    debug: 0,
+    info: 1,
+    warn: 2,
+    error: 3
+  };
+  var DEFAULT_LEVEL = "info";
+  var SENSITIVE_KEY = /(?:authorization|cookie|password|passwd|access.?token|session(?:id)?|steamloginsecure|guard|shared.?secret|identity.?secret|api.?key|ciphertext|\benc\b|proof)/i;
+  var SENSITIVE_VALUE = /(?:bearer\s+[a-z0-9._~+\/-]+=*|steamLoginSecure|sessionid\s*[=:]|data-loyalty_webapi_token|access_token=|authorization\s*[=:]|shared_secret|identity_secret)/i;
+  function redactValue(value, depth = 0) {
+    if (depth > 5) return "[REDACTED_DEPTH]";
+    if (typeof value === "string") {
+      if (SENSITIVE_VALUE.test(value)) return "[REDACTED]";
+      return value.length > 512 ? `${value.slice(0, 96)}\u2026[TRUNCATED:${value.length}]` : value;
+    }
+    if (Array.isArray(value)) return value.slice(0, 50).map((entry) => redactValue(entry, depth + 1));
+    if (value && typeof value === "object") {
+      const output = {};
+      for (const [key, entry] of Object.entries(value).slice(0, 50)) {
+        output[key] = SENSITIVE_KEY.test(key) ? "[REDACTED]" : redactValue(entry, depth + 1);
+      }
+      return output;
+    }
+    return value;
+  }
+  function redactLogData(data) {
+    return data ? redactValue(data) : void 0;
+  }
+  function createLogger(context, minLevel = DEFAULT_LEVEL) {
+    const prefix = `[CSBOARD:${context}]`;
+    const minPriority = LOG_LEVEL_PRIORITY[minLevel];
+    function log(level, message, data) {
+      if (LOG_LEVEL_PRIORITY[level] < minPriority) return;
+      const formatted = `${prefix} ${SENSITIVE_VALUE.test(message) ? "[REDACTED_MESSAGE]" : message}`;
+      const safeData = redactLogData(data);
+      switch (level) {
+        case "debug":
+          console.debug(formatted, safeData ?? "");
+          break;
+        case "info":
+          console.log(formatted, safeData ?? "");
+          break;
+        case "warn":
+          console.warn(formatted, safeData ?? "");
+          break;
+        case "error":
+          console.error(formatted, safeData ?? "");
+          break;
+      }
+    }
+    return {
+      debug: (msg, data) => log("debug", msg, data),
+      info: (msg, data) => log("info", msg, data),
+      warn: (msg, data) => log("warn", msg, data),
+      error: (msg, data) => log("error", msg, data),
+      child: (subContext) => createLogger(`${context}:${subContext}`, minLevel)
+    };
+  }
+
+  // src/shared/message-bus.ts
+  var logger = createLogger("message-bus");
+  var DEFAULT_TIMEOUT_MS = 1e4;
+  async function sendTypedMessage(message, timeoutMs = DEFAULT_TIMEOUT_MS) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        logger.warn("Message timed out", { type: message.type, timeoutMs });
+        resolve(Fail(
+          `Message ${message.type} timed out after ${timeoutMs}ms`,
+          "NETWORK_ERROR",
+          true
+        ));
+      }, timeoutMs);
+      try {
+        chrome.runtime.sendMessage(message, (response) => {
+          clearTimeout(timer);
+          if (chrome.runtime.lastError) {
+            logger.error("Chrome runtime error", {
+              type: message.type,
+              error: chrome.runtime.lastError.message
+            });
+            resolve(Fail(
+              chrome.runtime.lastError.message ?? "Unknown chrome runtime error",
+              "NETWORK_ERROR",
+              true
+            ));
+            return;
+          }
+          if (response && typeof response === "object" && "error" in response && !("ok" in response)) {
+            resolve(Fail(
+              String(response.error),
+              "API_ERROR",
+              false
+            ));
+            return;
+          }
+          resolve(Ok(response));
+        });
+      } catch (err) {
+        clearTimeout(timer);
+        const message_ = err instanceof Error ? err.message : String(err);
+        logger.error("Failed to send message", { type: message.type, error: message_ });
+        resolve(Fail(message_, "NETWORK_ERROR", true));
+      }
+    });
+  }
+
+  // src/shared/dopplerPhases.ts
+  var dopplerPhases = {
+    p1: {
+      type: "doppler",
+      name: "Phase 1",
+      short: "P1",
+      color: "2b1256"
+    },
+    p2: {
+      type: "doppler",
+      name: "Phase 2",
+      short: "P2",
+      color: "562430"
+    },
+    p3: {
+      type: "doppler",
+      name: "Phase 3",
+      short: "P3",
+      color: "092550"
+    },
+    p4: {
+      type: "doppler",
+      name: "Phase 4",
+      short: "P4",
+      color: "134d96"
+    },
+    sh: {
+      type: "doppler",
+      name: "Sapphire",
+      short: "SH",
+      color: "0000ff",
+      element: '<img src="https://steamcommunity-a.akamaihd.net/economy/emoticon/:bluejewel:" class="gemIcon">'
+    },
+    rb: {
+      type: "doppler",
+      name: "Ruby",
+      short: "RB",
+      color: "ff0000",
+      element: '<img src="https://steamcommunity-a.akamaihd.net/economy/emoticon/:redjewel:" class="gemIcon">'
+    },
+    bp: {
+      type: "doppler",
+      name: "Black Pearl",
+      short: "BP",
+      color: "000000",
+      element: '<img src="https://steamcommunity-a.akamaihd.net/economy/emoticon/:lltqjewel:" class="gemIcon">'
+    },
+    gp1: {
+      type: "gamma",
+      name: "Phase 1",
+      short: "P1",
+      color: "126c49"
+    },
+    gp2: {
+      type: "gamma",
+      name: "Phase 2",
+      short: "P2",
+      color: "5fe08f"
+    },
+    gp3: {
+      type: "gamma",
+      name: "Phase 3",
+      short: "P3",
+      color: "36576d"
+    },
+    gp4: {
+      type: "gamma",
+      name: "Phase 4",
+      short: "P4",
+      color: "0e766f"
+    },
+    em: {
+      type: "gamma",
+      name: "Emerald",
+      short: "EM",
+      color: "00ff00",
+      element: '<img src="https://steamcommunity-a.akamaihd.net/economy/emoticon/:greenjewel:" class="gemIcon">'
+    },
+    unk: {
+      type: "unknown",
+      name: "Unknown",
+      short: "UN",
+      color: "#ffffff"
+    }
+  };
+  var iconToPhaseMapping = {
+    // guts
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c-uaRaalSJP-DHmuV09FmuOB6SniMmRQguynLmYmpeCjEPwYhDJF4R-AMsEO-l9exPrjm5gzWjowWmSz323lNuCY65_FCD_QON0IPhg": dopplerPhases.p1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c-uaRaalSJP-DHmuV09FmuOB6SnuMmRQguynLzYqtd3uXawNxAsAmReINt0S9kNW1N-Pk5lOIiNlNnCio2yNN6Hs-sfFCD_S11dClsg": dopplerPhases.p2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c-uaRaalSJP-DHmuV09FmuOB6SnqMmRQguynLw96hIC2VagV0W5dzQ7VYsBiwldyyZO3m5VaLiN8WxXmt33sd5y5j4vFCD_RERtuZEw": dopplerPhases.p3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c-uaRaalSJP-DHmuV09FmuOB6Sn2MmRQguynLzo74JX_EbgIlW5YjEeAKsRntkdbhNe_jtFTXgo0RxS-rj38cuHo95fFCD_S45FzBKg": dopplerPhases.p4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c-uaRaalSM_GDHm-Z0-tJveB7TSW2nAcitwKJk4jxNWWQO1IjW5d4RLUOsEG_lYCxZbjq5QDejYlBnn6o2y9LvCti4OtRUfUl5OSJ2CIbbpiB": dopplerPhases.sh,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c-uaRaalSMuWRF1idwPx0vORgVSy3qhEutDWR1I2pcC2WaQclWZAlQrVe5ES5k9XgMOzm4wXXiokRmC6v2ypNu3pr5-kcEf1yqhk6dhc": dopplerPhases.rb,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c-uaRaalSIvySDWyAxO9kvN5kTjuxmRguqTiBpYPwJiPTcFInDpVyELMOshO9wYHvZujk5VPagotHnC6viixLui5jsr1XWKcgqKTJz1aW4QQYg2A": dopplerPhases.bp,
+    // daggers
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1L-uGmV6VgH_ScHnecxPxJoOloXCziqhEutDWR1Nmgd3yUZwMgCZQmRuVfthW8x9WxNOi05g2Ij48UnC323SxPu3s5t-ocEf1yJR6gz8E": dopplerPhases.p1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1L-uGmV6VgH_ScHnecxPxJoOloXCzhqh8YvzSCkpu3I37BOAAiCZR1RbUO5BLtwNzhZOy04VeKg44WmCWq3CJB73xp4rkFVr1lpPNoRdm_rA": dopplerPhases.p2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1L-uGmV6VgH_ScHnecxPxJoOloXCzgqhEutDWR1N6vJ3yeOw91Dpp1TeMItRK7kYe0Yuyx7gDegtoQzXr43H8Y6Cdt4-ccEf1ysB-0XEk": dopplerPhases.p3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1L-uGmV6VgH_ScHnecxPxJoOloXCznqhEutDWR1Nv9J3PDOFN1X5AmTO8NsRO4x9fuYe-07gLWgopDzH3_jnsYuilt4rscEf1y5zaZlV8": dopplerPhases.p4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1L-uGmV6VgH-OSHneYyPxzj-xoXSu_kBQ9tjm6mLD1KCzPKhghX5N4EOBfthfsw4LnYuvh5AbfioNHmyms3Cgf6Sk54e4CVvIl_qOEkUifZuDD3SRj": dopplerPhases.sh,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1L-uGmV6VgH-KGDH6vzO9ksu1sRjO2kSIrujqNjsGgJXPFaA4kC8RxE7MPshO6lda0M-Kw7lPaiooWmX6sj35N7y495OdRT-N7remj_pWP": dopplerPhases.rb,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1L-uGmV6VgH_KfD2Sb0et3ou1WQiihlxEiuieAnrD7HifOOV5kFJZ2TbMNtES-xobhY-rj4lTd39gRny_2jiIf6C5u67oHBasm-PXRjADfcepqXuISEy4": dopplerPhases.bp,
+    // falchions
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d7v6tYK1iLs-SA1iUzv5mvOR7cDm7lA4i4gKJk4jxNWXBaQMpDZMjRu4ItxTsmoa0PrjrtQHWj4NNnH38hi1A7Xpt5-kBB_Zw5OSJ2M_vVPun": dopplerPhases.p1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d7v6tYK1iLs-SA1iUzv5mvOR7cDm7lA4i4QKJk4jxNWXBaAEnX5R0ELJb5EK5moa1MOyw7gSNj4tBnyT4hi4d5idr4O4GA6px5OSJ2IVStUtw": dopplerPhases.p2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d7v6tYK1iLs-SA1iUzv5mvOR7cDm7lA4i4AKJk4jxNWXDPFV2CMckRLRc5BG5xIa1Ne3qtFfe2doTnC743yxL7Sxv6rtWVqst5OSJ2F-BiodS": dopplerPhases.p3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d7v6tYK1iLs-SA1iUzv5mvOR7cDm7lA4i5wKJk4jxNWWWPFRyWZF0QbII5hDpl9fiNerh5gKKgt8Wyy6riC5Ov3tjsrsHBKR25OSJ2EkYY4Ju": dopplerPhases.p4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d7v6tYK1iLs-SA1iDwP5muOh7Sha-lA8lvziMgIr9HifOOV5kFMB1TeAIsxi5w4K0Y7_jtVTc3d1MzX_3iSxAuy85seYDA6Bxq6eCjV7fcepqbrrX6Yc": dopplerPhases.sh,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d7v6tYK1iLs-SA1iC1Oxvj-xoXSu_kBQ9tjm6lob-KT-JagN2CZV4QbYPtBe9ktDvYeLrsgLaiYtCmyT2j38aunpq47sEUfVx-LqX0V96C3cwag": dopplerPhases.rb,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d7v6tYK1iLs-SA1iSze91u_FsTju_qhAmoT-Jn4bjJC_4Ml93UtZuQLECtxDrkIHlMem041aP2ohHmymsjSkaun49te9UAKp3-PWBjg-QNqp9v8frwaFCRg": dopplerPhases.bp,
+    // bowies
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-uC4YbJsLM-RAXCZxNF3vd5tQDmjmRg1jC2Nm5z8cBTLN1F4TowmEeFct0WxkIayNe7ksQOKiIwXyH35jCIb63xo47kAB6Vz8qPR2lmQL_Rjti6PPai2": dopplerPhases.p1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-uC4YbJsLM-RAXCZxNF3vd5tQDmjmRg1jC2Nm5z8cxTLN1F4TowiELQMtkG_ldDvNOri4VDXioMTxC6s2CJN7C1osOtXAqMk__eCiV2UL_RjtoCtKbyV": dopplerPhases.p2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-uC4YbJsLM-RAXCZxNF3vd5tQDmjmRg1jC2Nm5z8chTLN1F4ToxwQ7FbtxXuldSyZuuztVHWiYlCxC75hnlO6ic_secAV6dxqaPQjQ3FL_RjtlsVJsRA": dopplerPhases.p3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-uC4YbJsLM-RAXCZxNF3vd5tQDmjmRg1jC2Nm5z8dRTLN1F4Tox3E-cOukLuk9W0NLjr7g2Pj4lAzy782ytO6Sdv5e4GVKQl8qTRiQGSL_Rjtvx55ayw": dopplerPhases.p4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-uC4YbJsLM-RAXCZxNF3vd56TjmjnRQ1tgKIm537LS7OJFN0Zc4pEr9OrBaxl4KxNr7r5VHZiYtBzH-qiShJ7y1v4roHAvZ2qfLTjlvDOLw_sMIdZKHwjx9VvzI": dopplerPhases.sh,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-uC4YbJsLM-RAXCZxNF3vd57WiuqqhAmoT-Jn4bjJC_4Ml93UtZuQe5Y50O-wNzhMuji5w3e344Rny-q3H5K7iZtsekLU6El-6eBi1vHY6p9v8dqQrLELQ": dopplerPhases.rb,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-uC4YbJsLM-RAXCZxNF3vd5rQyiwng0isi-JpYL4MynLO19qX8YfGb5d6lSmxt2yZeLq5QeI2dgWzSmsjiMauyxr5O4LB6Ej-6PXjVyQZLc54pZRJOHnE0pg4-kgmA": dopplerPhases.bp,
+    // flips
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d4_u-V6VgH_ScHnecxPxJoOloXCziqhEutDWR1Nf6JHmfPw4kDsQkEeBbtRTsw9CyMu_nslPeg4wRmH2qhy9K7nxp4ukcEf1yIYwwFPU": dopplerPhases.p1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d4_u-V6VgH_ScHnecxPxJoOloXCzhqhEutDWR1NesJX_BPQV0CsckQeMLtRbrlNOzY-3i41DbitlEzyv2jiob6CZt5ekcEf1ySivHiG0": dopplerPhases.p2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d4_u-V6VgH_ScHnecxPxJoOloXCzgqhEutDWR1N79dy2RbgUhCZZ4Q-ALukS4m9PlNbi25wLfjo5GnyT7jSNJ7Cc4suYcEf1yV0vEDxY": dopplerPhases.p3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d4_u-V6VgH_ScHnecxPxJoOloXCznqhEutDWR1IuudniQZgMiApAlFLJftRjqkYfuNOKx4lfejtoUzCSvjH5PvSo56rwcEf1y_87DeTE": dopplerPhases.p4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d4_u-V6VgH-OSHneYyPxzj-xoXSu_kBQ9tjm6lob-KT-JOgYjXJEmR7Jbs0S8mtSzZezg5wSMit5BzyX7ii9L63455ewFUvAg-LqX0V_ipKFLBg": dopplerPhases.sh,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d4_u-V6VgH-KGDH6vzO9ksu1sRjO2kSIrujqNjsGhcinBZ1dzD5AlE7Nb4ES4wdTvMem37gDb2IlMmXj43HxK6yxt4L0FT-N7rWpcwuJP": dopplerPhases.rb,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d4_u-V6VgH_KfD2Sb0et3ou1WQiihlxEiuieAnrD1KCzPKhh0CpN4FuICtEK4xoKxNbjq4gaM3dhCzSn-2i5I7346sesBVqF3_a3SkUifZq_j0qfR": dopplerPhases.bp,
+    // huntsmen
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1P7vG6YadsLM-SA1iUzv5mvOR7cDm7lA4i4gKJk4jxNWXEa1V1CpR1FOQD4xK4xNzhN-6w5AXX3opCn3ivjy1N6C9t67xUU_Jw5OSJ2AqihnPi": dopplerPhases.p1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1P7vG6YadsLM-SA1iUzv5mvOR7cDm7lA4i4QKJk4jxNWXBag91D5JxRu8N5hC_mtflP-6x7gSMio5Nnius2i1Avypisr0CVadx5OSJ2A8DtsQk": dopplerPhases.p2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1P7vG6YadsLM-SA1iUzv5mvOR7cDm7lA4i4AKJk4jxNWWROAEmX5omROIPskTtmobkZrvjtgzajIwRmSn723xK6Shr4LpXV6Yh5OSJ2Po9oSed": dopplerPhases.p3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1P7vG6YadsLM-SA1iUzv5mvOR7cDm7lA4i5wKJk4jxNWXBOFcmWMN0QLJbuxXrwNTiMejm7weKiIhEzCqo2i5JuClt5u0EBKZw5OSJ2Df-bXry": dopplerPhases.p4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1P7vG6YadsLM-SA1iDwP5muOh7Sha-lA8lvziMgIr9HifOOV5kFMN5Qe8CshbrltLlNOqxsgLc2t8Uzyv9jSNLuC9r4-oEVfB2r_GFjg3fcepqRzB392E": dopplerPhases.sh,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1P7vG6YadsLM-SA1iC1Oxvj-xoXSu_kBQ9tjm6lob-KT-JaAV1W8ZzEecL4RXtwYHkZry25lSMj95GxCj_3CMc6is5sb4GAPBx-rqX0V9XRKLfoA": dopplerPhases.rb,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1P7vG6YadsLM-SA1iSze91u_FsTju_qhAmoT-Jn4bjJC_4Ml93UtZuE7UDuhC-mtbnNb-xtFfZ3YtGzSv6hisauns-5b5WVqIgqKDfjwjEYKp9v8eb6jzRvA": dopplerPhases.bp,
+    // bayonets
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyLzn4_v8ydP0POjV6BiMOCfC3Wv0eZ3o-Q4cCW6khUz_TvWmIygcnnGaVIlC5N5QOINt0S8lYDkMOu2sgTWgoxExCmqi3hN7i11o7FV2n5aQD4": dopplerPhases.p1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyLzn4_v8ydP0POjV6BiMOCfC3Wv0eZ3o-Q7cCW6khUz_TjRnNesInvCZ1chXsZ0FLZfsEKxltOyZOzitQLdj40WnCSq3SpO5yt1o7FVDNJZV5E": dopplerPhases.p2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyLzn4_v8ydP0POjV6BiMOCfC3Wv0eZ3o-Q6cCW6khUz_T_TydyheXmVZwYoXpR5R-YIsRe6lIazP-7h4Qzbj4hEzSyq3HgY7ix1o7FVS1Hc8lA": dopplerPhases.p3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyLzn4_v8ydP0POjV6BiMOCfC3Wv0eZ3o-Q9cCW6khUz_WvQmNaqcHvDPVUpC8B5E7ICtkW-wYK0NO204FbW2t1NxC_72y4d53l1o7FVWhjV62M": dopplerPhases.p4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyLzn4_v8ydP0POjV7dsMOCbB3WV_uN3ouNlSiCpkBkYvzSCkpu3d3_FaFUnXpRwEO4O50G5xoW1Y7zn5wLe3oxBxHn6jiwf7XposO8LBb1lpPPeBvHrwA": dopplerPhases.sh,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyLzn4_v8ydP0POjV7Z4IumsA2aCw-JzuftsSxa_nBovp3PWnomsdn2QPVN0D5UiEOUP50LtltTvY-Ll4g3YjItFmSv-2i9A6X4-_a9cBu2YVmHc": dopplerPhases.rb,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyLzn4_v8ydP0POjV6ZhIfOYHmKR0-JJveB7TSW2nAcitwKJk4jxNWWVZ1AmDJIlQuZcu0btx9e0Y-205gOL3dhGzS333CpBvHxi6ucEBfcg5OSJ2MqXuBCE": dopplerPhases.bp,
+    // m9s
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Wts2sab1iLvWHMWad_up5oPFlSjuMhRUmoDjUpYPwJiPTcA8nCcZ1EOcDu0Lum9CzZO6w4Fbeg4wQxX392ykb6yc4troKAPIm-6fJz1aWPFsIQnE": dopplerPhases.p1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Wts2sab1iLvWHMWad_up5oPFlSjuMhRUmoDjXpYPwJiPTcFR0D8Z3F-Nb4xS6x4DjNe2x5A3eiNpMzyr6jCpPvHk95O0GAKpz-fbJz1aWGfxjapk": dopplerPhases.p2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Wts2sab1iLvWHMWad_up5oPFlSjuMhRUmoDjWpYPwJiPTcFBzDcQhFuJf4BiwmtzmP7iw5QXc3YsUzn6oiikauCg44uoEAqQl_6bJz1aWfAW50lg": dopplerPhases.p3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Wts2sab1iLvWHMWad_up5oPFlSjuMhRUmoDjRpYPwJiPTcAAnC8R2FLQD4BG6w4LuZunhswLXjIpGzS7333xPv3ls5e9RUPYkrPbJz1aWcLZcvps": dopplerPhases.p4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Wts2sab1iLvWHMWad_v13oPFhRju2qhAmoT-Jn4bjJC_4Ml93UtZuQrZfuhi5lYC1Pujr7lDd2YNAmy2siHlJ6Htu5r5TUqcm-6De2wiUOap9v8cDcIwcZw": dopplerPhases.sh,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Wts2sab1iLvWHMWad_vxjsvhWQiihlxEiuieAnrD1KCzPKhhyX5sjE7MLtRnuxNbjYb-x7gDWiYMTmCms2HlI7H065bsCUPF0-afUkUifZqukeTAH": dopplerPhases.rb,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Wts2sab1iLvWHMWad_ux6seJiXyyyhxEYvjyXmIP8KDHCOml8U8UoAfkItRCwl9XnNe207lCN2t1EzXr93ClN5yc_5L5UVaRxr6HSjQGXYrc9_9BdcwX6MBne": dopplerPhases.bp,
+    // butterlies
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Z-ua6bbZrLOmsD2qvxeFmoO1sXRajnRw0tmy6lob-KT-JOgRzAsZ3RuNfs0a5x9HhYuLj4gbbg99NySr6iy4d6C9t4r0EUqF0qLqX0V8wFp5G5A": dopplerPhases.p1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Z-ua6bbZrLOmsD2qvxeFmoO1sXRajnRw0tm-6mLD1KCzPKhh2DMckEeYNshC6koe1Munq5AbbitgTyyX6jixL7i5qteYLA6Mh-vWGkUifZkSF3e67": dopplerPhases.p2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Z-ua6bbZrLOmsD2qvxeFmoO1sXRajnRw0tm66lob-KT-JaAJzD5FxELELtRa4lIe2M7mw7wLfjY9DzSj6jXxA6X0-5-wDAqst_bqX0V_xuMbXZA": dopplerPhases.p3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Z-ua6bbZrLOmsD2qvxeFmoO1sXRajnRw0tmm6lob-KT-JPVQpA5d3Q7IM4Ra_ltLgN7jn4wKPi41Nyyir3CpK6H1vt7xWAKt0qLqX0V-7tNsN5g": dopplerPhases.p4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Z-ua6bbZrLOmsD2qv0u9moOlgXSyMmBw1sTGAk5X8JRTFAVp5Xco0W-ENtRXswYC1Mu_ks1fdjN9EyiqthiMbvHtv5btQBPck-KbT2gnHM-Ajoc5Ufn65u8U": dopplerPhases.sh,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Z-ua6bbZrLOmsD2qv0_t0qd5kTjuxmRguqTiBpYPwJiPTcAcnCsF0FLFcsRHtwNy0Neji41aKiNhAzyqsjyxK7X5o4u8GB_UmrPDJz1aWz8iftUI": dopplerPhases.rb,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Z-ua6bbZrLOmsD2qvw-J3s-p5SiihmSIqsi-HlorwOy7DAVRPVssnHaMUuhe9xIHlMuvqtgPf2IoTyC383Sod7CY-sr4DVfZ2qKPU3g-TNuE-545DeqjFvb87vg": dopplerPhases.bp,
+    // karambits
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Q7uCvZaZkNM-SA1iUzv5mvOR7cDm7lA4i4gKJk4jxNWXFb1cpDJR2FOFbsBTql9bjYbzq7gPZiN1MxH7_2ytNuCdpte1UB_Ui5OSJ2GbkVqni": dopplerPhases.p1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Q7uCvZaZkNM-SA1iUzv5mvOR7cDm7lA4i4QKJk4jxNWWXawUgA8dxRLEO40KwkobnMbnj5QKL348Qmy-sji5K7i466uxUUKQn5OSJ2KBZjkQR": dopplerPhases.p2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Q7uCvZaZkNM-SA1iUzv5mvOR7cDm7lA4i4AKJk4jxNWWebgAlA8dwQLMOshmwm9y0Puni5Qba3ohEni-r33xA7X5o4uZTV6ch5OSJ2C8W7sST": dopplerPhases.p3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Q7uCvZaZkNM-SA1iUzv5mvOR7cDm7lA4i5wKJk4jxNWXCaQQnA5B5Q-8O4xnpltazNri37gGPgtlDzin7iXhN6y44tb0GUaYg5OSJ2A0QBM1-": dopplerPhases.p4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Q7uCvZaZkNM-SA1iDwP5muOh7Sha-lA8lvziMgIr9HifOOV5kFMRxFuEM5hi_xNXhMbmx5VCMjd9MyCv6jigc6n064ucLAvZ3_6bViV3fcepqpLtspE0": dopplerPhases.sh,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Q7uCvZaZkNM-SA1iC1Oxvj-xoXSu_kBQ9tjm6lob-KT-JbgMoW8Z5Ee8Isha9k9K1YeLr7wXci4wQzyqsjCxBuytssrkLV6Ek-LqX0V8zRrFpiQ": dopplerPhases.rb,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Q7uCvZaZkNM-SA1iSze91u_FsTju_qhAmoT-Jn4bjJC_4Ml93UtZuRLQPsBawkNfiMbnl5AKMiopCnin7iCJBv31j4rkBBKEg-6zUjV3GY6p9v8dpLWT3Fg": dopplerPhases.bp,
+    // gamma guts
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c-uaRaalSJ_GeA2avxeFmoO1sXRajnRw0tmy6lob-KT-JbwN0WZR2Re5fuxXswdKxP-Kx5Qzdj9hCnn6qiyIb5yc45-1QA6Ut_LqX0V-_N17M0A": dopplerPhases.gp1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c-uaRaalSJ_GeA2avxeFmoO1sXRajnRw0tm-6lob-KT-JOwEgDcN2EOEDsBnumtG1N-nr7wHc2ItAySStiC8auC9p5-1XVKUk87qX0V8XtbYmPA": dopplerPhases.gp2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c-uaRaalSJ_GeA2avxeFmoO1sXRajnRw0tm66lob-KT-JOAIiWZRwR-NZ5hO5lde2NOrl4QyM3YtDySSoi39J6iZrtrpRAvYm-bqX0V-vZngSFg": dopplerPhases.gp3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c-uaRaalSJ_GeA2avxeFmoO1sXRajnRw0tmm6lob-KT-JbANxW5okTLMPuhmwmtO2N7-z71bdjNpMm3-s23wb7Cc-4OtRB_Ug_LqX0V_Ys9LWqg": dopplerPhases.gp4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c-uaRaalSJf2WHGacxdF7sfNrQyy6jxgjjDGMnYftby-ROwEmXMciQeUDt0Prkt3hMeKwsQKP2ogRzyWqiy4b6So_5-YBU6Q7uvqAIJUtHr4": dopplerPhases.em,
+    // gamma flips
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d4_u-V6VgH_eSA2qR_up5oPFlSjuMhRUmoDjUpYPwJiPTcAQmD5YkQbVf4US-kIaxNO7ktAGMiooWnn-v3CxOv3pv5r5QUKMn_6HJz1aWfAqhZnY": dopplerPhases.gp1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d4_u-V6VgH_eSA2qR_up5oPFlSjuMhRUmoDjXpYPwJiPTcAB2DZclFOMLtRm5xt3kZOu35wDa3Y9Bynn8jX5Auydttu5RB6t3qa3Jz1aWbPfUfuc": dopplerPhases.gp2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d4_u-V6VgH_eSA2qR_up5oPFlSjuMhRUmoDjWpYPwJiPTcAUjCcQhFuRcuhawlIC0ZujqtAKL3oxCmyj723tAv3pr4u5TUfUnrq3Jz1aWLj9dSwc": dopplerPhases.gp3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d4_u-V6VgH_eSA2qR_up5oPFlSjuMhRUmoDjRpYPwJiPTcFN2XJshE-ZfuhS-w9PgMuuxtQTZ2YoRzXj_3Ssf6ntp6rxWUass-KDJz1aW7hm8L5o": dopplerPhases.gp4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d4_u-V6VgH_WeC3WRzepJveB7TSW2nAcitwKJk4jxNWWWPVdzA5pyQeQCsEG9wNXiYey3sQbcjIhMzi73jy4duCprt-5QWKoh5OSJ2FqzBf3_": dopplerPhases.em,
+    // gamma bayonet
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyLzn4_v8ydP0POjV6NsLf2SMWOf0f56tfNWXyGyhhh2jDGMnYftb3KfOlVxDpt5RbRf5ES8kdfhZenq7lPc3tgQySj5hyNL53k9troLUvI7uvqAwkE80cI": dopplerPhases.gp1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyLzn4_v8ydP0POjV6NsLf2SMWOf0f56tfNWXyGyhhh1jDGMnYftby7FbARxDZUkF7NfsUK5lYbmZO3ktAWKj40Qznn_intPvX1i5e4DVfI7uvqAz_bVj6c": dopplerPhases.gp2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyLzn4_v8ydP0POjV6NsLf2SMWOf0f56tfNWXyGyhhh0jDGMnYftb3ifPQd2ApZ3Redb5xG-mtzkNuPr5ADXg4tGm33_23hLvCZrt-9XV_Y7uvqA1Mz9WrE": dopplerPhases.gp3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyLzn4_v8ydP0POjV6NsLf2SMWOf0f56tfNWXyGyhhhzjDGMnYftb3_CO1ciCJYhEOID4UW_kNayPuPktVbZg9pBmC_8jC5PvStp5L1QWPY7uvqA1BNTDgI": dopplerPhases.gp4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyLzn4_v8ydP0POjV6FgJeKSAmOvzO9ksu1sRjO2kSIrujqNjsGsJCnFaVUpDpt4EeQLtxjrl9PhMujjtAXf3YNFxSuoii1K7ihi5LwGT-N7rXo8KYhp": dopplerPhases.em,
+    // gamma m9s
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Wts2sab1iLvWHMWad_ul3vexocC28hQ0rti-6iof4Mi6WAVp5Xco0W7IMsxGwkdDuYbm0sVHeg49Fziz_h3lP6y5o4-dTUfYh8qXW2wCUYrwjoc5UyoohxGw": dopplerPhases.gp1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Wts2sab1iLvWHMWad_ul3vexocC28hQ0rti-6iof4Mi6VAVp5Xco0W7ZbshTuxoLnM-mxtgaP3t1EmXr4jCoa6ChqsuxQAKQnqaeFigvDM7Ejoc5UDoFmlio": dopplerPhases.gp2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Wts2sab1iLvWHMWad_ul3vexocC28hQ0rti-6iof4Mi6UAVp5Xco0W7MK5xHuwdOxM-KwslDX2Y0Wm3moinwd7CZtsO4GUqUiq_XfiwyTOecjoc5UkA0n2GE": dopplerPhases.gp3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Wts2sab1iLvWHMWad_ul3vexocC28hQ0rti-6iof4Mi6TAVp5Xco0W-UPsBDuwdfgN-jn5FHXjdpNzn322CpP5i064-oBVaEm_PWGjFmXMrAjoc5UYR0MRG0": dopplerPhases.gp4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Wts2sab1iLvWHMWad_ut7tfNoQy2MmBw1sTGAk5X8JRTLN1F4Tox1QedZ50O5ktbhNuLrsgLb349FniiviH4b7S0-6-kHVfAjqayCjQrHL_Rjti0DtNMm": dopplerPhases.em,
+    // gamma karambits
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Q7uCvZaZkNM-SA1iXwON7sd5tQDmjmRg1jC2Nm5z8cBTLN1F4TowkROZctEXqxNO2Nevn4QzZ2I9Mz3r62C9L634_5uhTWKEh_fKD2w7HL_RjthCBcAWy": dopplerPhases.gp1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Q7uCvZaZkNM-SA1iXwON7sd5tQDmjmRg1jC2Nm5z8cxTLN1F4ToxzRbQMukK6k4HnZe3k4gPW34hFmCWrjCgd5yk55-1RBfB0rq2D2w7FL_RjtjtuH2jv": dopplerPhases.gp2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Q7uCvZaZkNM-SA1iXwON7sd5tQDmjmRg1jC2Nm5z8chTLN1F4Tox2FOJfsxWxw9LgNOPh5FHY3dpHmC762y1BvClssOoLUqp3_fbX3ADGL_RjtmmTgPB9": dopplerPhases.gp3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Q7uCvZaZkNM-SA1iXwON7sd5tQDmjmRg1jC2Nm5z8dRTLN1F4ToxwQLNZ5xa-xNDuNu_ktgCN2YtNn36thypAuidrsb4BUqMj_qPfiwCTL_Rjtpd8Mt3S": dopplerPhases.gp4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Q7uCvZaZkNM-SA1iVzOtkse1tcCSyhx8rtjSfn4vGLSLANkI-X8MjTLFYskTsw9bnZOuwsgSIj4sTniz-2i5A7yY6tbwGV6Nx-qGEjxaBb-MuPavopw": dopplerPhases.em,
+    // stilettos
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-_uibbB5L8-SA1iUzv5mvOR7cDm7lA4i4gKJk4jxNWXEbwAgX5RwQucPuhPrmobhN-2z4w3c2IkQyiz2jC0c7C04tusKUPIn5OSJ2D2EqjOB": dopplerPhases.p1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-_uibbB5L8-SA1iUzv5mvOR7cDm7lA4i4QKJk4jxNWWRblMkAsRwELJf4RK8kNDlZbuxtFDX3o5EyC_7h3sb6XxrsO0GAvEh5OSJ2JbXapRd": dopplerPhases.p2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-_uibbB5L8-SA1iUzv5mvOR7cDm7lA4i4AKJk4jxNWXBPQ8lCcR2E-QLsRXuwNHuMeiwsQKIjokWm3r2hytIvypp4O4BBaIi5OSJ2HdaKYE7": dopplerPhases.p3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-_uibbB5L8-SA1iUzv5mvOR7cDm7lA4i5wKJk4jxNWXGb1NxD5R1RLYNtEa8k9zkP-nk4VPeg4NAySSr3S0dvC5qtugCUvB25OSJ2JxPHqta": dopplerPhases.p4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-_uibbB5L8-SA1iDwP5muOh7Sha-lA8lvziMgIr9HifOOV5kFMYmE-VfuxK-x9O0Yu7n4wDWgoxFyyz7jy4d53w65uxTVqR2qfHTi1vfcepq9g3r7qM": dopplerPhases.sh,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-_uibbB5L8-SA1iC1Oxvj-xoXSu_kBQ9tjm6lob-KT-JZgMiD5UkTecD4Ra7w9LkNrzm4QXa2oJGnC-sjntM63pstbsEVvJ0qbqX0V8oOnXyXg": dopplerPhases.rb,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-_uibbB5L8-SA1iSze91u_FsTju_qhAmoT-Jn4bjJC_4Ml93UtZuFrJbtRW_xNDhYbyxsgWKioJCxS7-jCga7Sto6usFUfIkq6bS3gCTMap9v8f8BQu6Gg": dopplerPhases.bp,
+    // ursuses
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1O_eG7e5tsLc-XAXeAzetkj_FhTjq2xCIrujqNjsGrcnKTbgQjWZRyFuEL4EO4xoXuY-7n71bY2YtGxH35jSga6Cs4sboLT-N7rSrR5rr3": dopplerPhases.p1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1O_eG7e5tsLc-XAXeAzetkj_FhTjq2xyIrujqNjsH6dHORbFMiW5QlQ7EMtEK-m9fjZurh5QGMjdgXm3j43y1OuCY_57tUT-N7rRKbF8ni": dopplerPhases.p2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1O_eG7e5tsLc-XAXeAzetkj_FhTjq2xiIrujqNjsH8dSrDOgZxCsdwQbIKshHqlYa2Y-i35wzW2ItEn3mtjysdvS9s4ekET-N7rUzmvdlV": dopplerPhases.p3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1O_eG7e5tsLc-XAXeAzetkj_FhTjq2wSIrujqNjsGvdiqQZ1clCJIhQLUCtkGxx4G1Ye7m7gSPjY5Nzn_6hipJv304t-hQT-N7rW2UnqIg": dopplerPhases.p4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1O_eG7e5tsLc-AD3eAyedktd5kTjuxmRguqTiBpYPwJiPTcAB2DpUkRrYK50awk9LhZrjg4lPZ2I1Dzyr_3X8Y6n1j4roFUKcl_qPJz1aWr6Afqe0": dopplerPhases.sh,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1O_eG7e5tsLc-BG2WJ_uN3ouNlSiCpkBkYvzSCkpu3I3-eOFJxCJJ0Re8PsELuxoW2ZOzlslPfj98QxSyqintBuCY66-hTVr1lpPOXbk3ZOw": dopplerPhases.rb,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1O_eG7e5tsLc-RAmaTyv5zsfNlcCSyhx8rtjSfn4vGLSLANkI-C5IiRrQN5BaxktbgNOrksVOPj9gRnin-jS8fvX4_6-kAAqNx8vLQiRaBb-PCt4gg5w": dopplerPhases.bp,
+    // navajas
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c9uK9cZtnIfOYBWmZx-tJsexWSyajhREioQKVko7qJHr4Ml93UtZuQ-ALs0O_koWzN-vr5wzaioNNzCyt2i5P6y856-9RUadzrKDS2wzEZKp9v8dpzTWWrA": dopplerPhases.p1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c9uK9cZtnIfOYBWmZx-tJsexWSyajhREioQKVko7qJHn4Ml93UtZuFOFcthixx9PnNLvr4FeKid0QxCn82i4cuCo94OdTWPcgq6TVhgDIZap9v8c93PrlJQ": dopplerPhases.p2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c9uK9cZtnIfOYBWmZx-tJsexWSyajhREioQKVko7qJHj4Ml93UtZuFuJZ5BTuxNTlNLvm5ADejYIUmSysi3wY63lo4e0GAKsn8_CCig2SZap9v8fr59Kpfw": dopplerPhases.p3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c9uK9cZtnIfOYBWmZx-tJsexWSyajhREioQKVko7qJH_4Ml93UtZuTORYsxm-w9K2ZLyztlTcioNAxHn2j3sauis_5b0DAKR0_vbX2QDFNKp9v8ccuootUQ": dopplerPhases.p4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c9uK9cZtnIfOYBWmZx-tJsexWXCijhRUuoTi6l47rIyfCN0x1Xv0sHLBS9g6_m4GzMr-xsgOIidhMyC743C1O53ti5ecCWPAmrqeCjg2QNbU06ZBROr_5GjZZEpGb": dopplerPhases.sh,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c9uK9cZtnIfOYBWmZx-tJsexWXTyxjCIqsi-HlorwOy7DAVp5Xco0W-cMsRO5x92yMe3r51Pd3d5Nn3isiy9LvSli5OZRAqYmq6OEiAuQZeIjoc5Uu2hkHeU": dopplerPhases.rb,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1c9uK9cZtnIfOYBWmZx-tJsexWTSWylhY3tjyXlrD0IDnFMlN5QMckKrtT5Uj8jILvNu7r4VfZj4gTySX_33gc6i5r475RBPAh_vKBjQrIZ7Q45sEHJ_y5DUPZghIomjw": dopplerPhases.bp,
+    // talons
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1M5vahf6lsK_WBMWad_up5oPFlSjuMhRUmoDjUpZjwJSTQAVp5Xco0W7UItUPuk4XiMr_q4gXXidkXzn73jipJvCw-4r1QWPEkr_DX2lrFYLAjoc5U3elI6r0": dopplerPhases.p1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1M5vahf6lsK_WBMWad_up5oPFlSjuMhRUmoDjXpZjwJSTQAVp5Xco0W-MOsxPpkILlN-zmtg3YiYlEz3qqiyxAuHw55ecHUaAl8qDR3A7EOOUjoc5UCy3x4c0": dopplerPhases.p2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1M5vahf6lsK_WBMWad_up5oPFlSjuMhRUmoDjWpZjwJSTQAVp5Xco0W-8M4RG7wdPhYrvm4FPZio1Ezi323HhN6ytp47tRWKcsrqCBigzDOLUjoc5UMQO3baE": dopplerPhases.p3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1M5vahf6lsK_WBMWad_up5oPFlSjuMhRUmoDjRpZjwJSTQAVp5Xco0W-8LuhXrm9ayMuPn4gHbitgUynn_2ChM531itu5UUqQtqKXUiwmQNrIjoc5U6_TK_Fs": dopplerPhases.p4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1M5vahf6lsK_WBMWad_v13oPFhRju2qhAmoT-Jn4bjJC_4Ml93UtZuF-MMt0btxtHlZr7m5gKKjYwRmH2oj3gcuH095e1QAqVwqKzUjluTMKp9v8cWgnOBZw": dopplerPhases.sh,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1M5vahf6lsK_WBMWad_vxjsvhWQiihlxEiuieAnrD1KCzPKhgjDJt0TOZYsEWxm9C1ZOzqtgfW3oITxS_3jntJ6y5t4-YFA6YlrvaCkUifZtYs94Eq": dopplerPhases.rb,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1M5vahf6lsK_WBMWad_ux6seJiXyyyhxEYvjyXmIP8KDHCOml8U8UoAfkC4UbuldyzNOy35lHc3opEyS2qhiocvHs_5bsHVPIgq_bQhgrBM7w9_9Bdc1T7Obpq": dopplerPhases.bp,
+    // survival
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Y7vyne5tsLc-XAXeAzetkj_FhTjq2xCIrujqNjsH8eX-TbAYpCZElTeFcs0a8x9eyP7uxsVOM2o8RziuojC4c5i9u4u8BT-N7rRTkBvdt": dopplerPhases.p1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Y7vyne5tsLc-XAXeAzetkj_FhTjq2xyIrujqNjsH8dy6SbgFyXMAlQLIMtELuxNTuY77j51Hc3YJGyCX_insa6C5ot-5QT-N7rXTHzhfD": dopplerPhases.p2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Y7vyne5tsLc-XAXeAzetkj_FhTjq2xiIrujqNjsH_IHmVbw4gDpIlF7Nb5kO4k9CzZr_q5FbaiopNyyqoii0cvSZjsOcKT-N7rcPcFrXZ": dopplerPhases.p3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Y7vyne5tsLc-XAXeAzetkj_FhTjq2wSIrujqNjsH_J3jDZlV1AsAmE-QNtxG6koCxY-mx41bcjo9CnC35inkb6C06tb5QT-N7rTRepqpg": dopplerPhases.p4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Y7vyne5tsLc-AD3eAyedktd5kTjuxmRguqTiBpYPwJiPTcAUjCpohTOYPtES7ldzvYrjl5laLi4JBnC_6iS1PvHtst7wDV_Ui-fLJz1aWWu-XwP8": dopplerPhases.sh,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Y7vyne5tsLc-BG2WJ_uN3ouNlSiCpkBkYvzSCkpu3dnLGOFMmXJJ5FLMC5Ba-w4CzP763tFHZ3Y8Xnir73yJB6So4sOtUU71lpPMvbRQrHg": dopplerPhases.rb,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Y7vyne5tsLc-RAmaTyv5zsfNlcCSyhx8rtjSfn4vGLSLANkI-CJQjFrQJsxHrktfjMu6z5gbYi49FyS-rh3lJuHxst7oLAvci-PDehxaBb-MyRwuVrw": dopplerPhases.bp,
+    // skeleton
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I5PeibbBiLs-SA1iUzv5mvOR7cDm7lA4i4gKJk4jxNWWRbwR0XpokQuJYthW6kdXmZu_h5wHZ2YMRmC6s3X9IuH5i5r0LVasj5OSJ2E5r5oFO": dopplerPhases.p1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I5PeibbBiLs-SA1iUzv5mvOR7cDm7lA4i4QKJk4jxNWWTZg5zDpV4R-QOsEO7lNa2NL_h41Da34tCyCiqhyxN6yxv4OoBVqcs5OSJ2Fw1OS4C": dopplerPhases.p2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I5PeibbBiLs-SA1iUzv5mvOR7cDm7lA4i4AKJk4jxNWWSPA51DZomRuECtka6lYDhZbm3tQGI3d0XmS_4hysd63ltt-kHAKF35OSJ2Jqs4QDO": dopplerPhases.p3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I5PeibbBiLs-SA1iUzv5mvOR7cDm7lA4i5wKJk4jxNWWSbQ8iDsMkQ7QLtUO7kNXmZLy24wLZjYwQyy6v2y5Nvy9t67oCVKN05OSJ2CIEz_WG": dopplerPhases.p4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I5PeibbBiLs-SA1iDwP5muOh7Sha-lA8lvziMgIr9HifOOV5kFJN4FOMPtRi9wdK2MuvksVPa34NMyyX62C0a7Ho_5-pWBaQtrqXfjFzfcepq5_yhcsc": dopplerPhases.sh,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I5PeibbBiLs-SA1iC1Oxvj-xoXSu_kBQ9tjm6lob-KT-JPVAnCJojELJetUG5wIC1ZLjr7wXXgolFmCivjXhN7Hxi4-YEUKok87qX0V8jai52PA": dopplerPhases.rb,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I5PeibbBiLs-SA1iSze91u_FsTju_qhAmoT-Jn4bjJC_4Ml93UtZuR7JYtEO-mtzjN-_gs1DXjN9MyHr92n4d7S89sL4AWaR2_vbSigzFZKp9v8c7W1qI3g": dopplerPhases.bp,
+    // nomad
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1U-uaqZ6t_H_GeMWOf0f56tfNWXyGyhhh2jDGMnYftb3mSbQF0A5NzEbMI5BO4l4bvNujh5gPaj95Mzy75iStI7ito5-tXVvY7uvqAlag3iO0": dopplerPhases.p1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1U-uaqZ6t_H_GeMWOf0f56tfNWXyGyhhh1jDGMnYftby6SPAV2X8N3Q7NcsEa_lNezMuPq5wzY2IpHmHn6j3tNvytq5OhXBaY7uvqAC7ut2F0": dopplerPhases.p2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1U-uaqZ6t_H_GeMWOf0f56tfNWXyGyhhh0jDGMnYftb3rDbQcmCsMlQrEP5xTsxIa2Yuy2tVDdjIITyi352iob7C1j47tUBfA7uvqAy8gEoCY": dopplerPhases.p3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1U-uaqZ6t_H_GeMWOf0f56tfNWXyGyhhhzjDGMnYftbyqeblVzX5ohROZbtxfpxNDvZOjmsVSKj98Wzi_5jilO6ilose8GBKE7uvqAQvAc2Rg": dopplerPhases.p4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1U-uaqZ6t_H_GeMXSR0f5-ufNscCSyhx8rtjSfn4vGLSLANkI-DZF4E7EL4xiwxILgMLni41SM3o8Uz3j4h3tJ6ik_sO9WU_F3-KPUjRaBb-NU6ZNx2A": dopplerPhases.sh,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1U-uaqZ6t_H_GeMXWFw_dJveB7TSW2nAcitwKJk4jxNWWVOlUiWZt0RO4MtkW8ldK2ML7i4wHW2t9Bm3n2iH5Kv3pttuwBU6Rw5OSJ2BsJTr2y": dopplerPhases.rb,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1U-uaqZ6t_H_GeMWWcwO19oORoXSWMmBw1sTGAk5X8JRTLN1F4TowlROMLuxe8k9DjP-rj4QONjNhAnCuojiNLvytpt-pRUPci-PffilzIL_Rjtq5H6bYu": dopplerPhases.bp,
+    // paracord
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Y4OCqV6VgH_ScHnecxPxJoOloXCziqhEutDWR1Nv6JHuXbQUpCpIkQe8KsBjsxNLgYevltlTe3olHyHiv3StK73pqtugcEf1yeFJGil8": dopplerPhases.p1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Y4OCqV6VgH_ScHnecxPxJoOloXCzhqhEutDWR1In_cimXOAMpAsRyROdethi7xtbmPuu0sgDW2N4UxS2v3S9OuC9t5bkcEf1y7nwgVpQ": dopplerPhases.p2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Y4OCqV6VgH_ScHnecxPxJoOloXCzgqhEutDWR1N38IiqfZwd1CMF5EeEOskaxlNWxNeLq5gCPjIJNyn322ykduH054-ccEf1ylmda9Aw": dopplerPhases.p3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Y4OCqV6VgH_ScHnecxPxJoOloXCznqhEutDWR1Nz7eSnCOwEpA5twQu4CsRe8ltyzMOrntAaM3dpMzS2siypK7CY54-4cEf1yr5PbGSk": dopplerPhases.p4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Y4OCqV6VgH-OSHneYyPxzj-xoXSu_kBQ9tjm6lob-KT-JbQEkC8dxFLFYthK-x9TgMeyx5Q2Pjo1DzC6r3ClNuCc94OhWVKoiqbqX0V_9YbYNGA": dopplerPhases.sh,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Y4OCqV6VgH-KGDH6vzO9ksu1sRjO2kSIrujqNjsH6cnzCagN0DsciELRf4Be-x9OxZbjmtAOKgt8Uny_7jCoavy4-474FT-N7rYiv01su": dopplerPhases.rb,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Y4OCqV6VgH_KfD2Sb0et3ou1WQiihlxEiuieAnrD1KCzPKhh1WcB3F-IPu0O4x9HnMO62tA3bj9gWmCz6i3lNui5i67kHWKYmq_CCkUifZiWg2J7C": dopplerPhases.bp,
+    // gamma butterflies
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Z-ua6bbZrLOmsD2qvxu97veBWSyajhREioQKVko7qJHr4Ml93UtZuF7EMshHumoXnY76w4wLe2IxAn3r3iXhO6Sxj6rkBAvZ3-KOBjV2TNqp9v8eAgEBjpg": dopplerPhases.gp1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Z-ua6bbZrLOmsD2qvxu97veBWSyajhREioQKVko7qJHn4Ml93UtZuF-AK4USwmtS2Nei05w2NjNoQzCX9iXwavHo-57oKVfFw__GFjVvGNKp9v8f8XHnkNg": dopplerPhases.gp2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Z-ua6bbZrLOmsD2qvxu97veBWSyajhREioQKVko7qJHj4Ml93UtZuTbULtxfsxNDjZejqtFbajIMUyy36iytOvS1u5-ZXVPAt_PbejgiSZap9v8cjE0cexQ": dopplerPhases.gp3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Z-ua6bbZrLOmsD2qvxu97veBWSyajhREioQKVko7qJH_4Ml93UtZuQrVe4EOxkNHvYryx5g2L39oXyS6q2ixM5i9s474GUast_6PU3AuXY6p9v8diATcRqA": dopplerPhases.gp4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1Z-ua6bbZrLOmsD2qvxONzouBlSxa-lA8lvziMgIr9HifOOV5kFJp2Ee9b4Rntm4GxY7_ntQHc2o1DmH6r3Hgcv3w4t-pXU6ZzrPHQjQnfcepq0dwfRJw": dopplerPhases.em,
+    // gamma bowies
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-uC4YbJsLM-RAXCZxNF3vd5uTiS-lCIjvC2VlorrHjvPP0V1C_0sHLBS9g67l9G0Mu_q5ATZ3t1BxSn6in5B6yc9t7kHBaFw_aPQ3QiTNLQ_ssICOr_5Gko8dFgH": dopplerPhases.gp1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-uC4YbJsLM-RAXCZxNF3vd5uTiS-lCIjvC2VlorrHjvPP0V1CP0sHLBS9g7tl4fgPujh71CNg91En36si3kY6ns-4OlQWfclqPbQ21zHZbVp4ZdWOr_5GrvoSFRK": dopplerPhases.gp2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-uC4YbJsLM-RAXCZxNF3vd5uTiS-lCIjvC2VlorrHjvPP0V1Cf0sHLBS9g7sl9WzN-q27gLWiYxDxH3_2y4avyxp575WAvck_aGGjADAYrU6s8EBOr_5Gs3270vO": dopplerPhases.gp3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-uC4YbJsLM-RAXCZxNF3vd5uTiS-lCIjvC2VlorrHjvPP0V1Dv0sHLBS9g6-xoXnNr6xsQze2IxFy377iX4d7itr4ehWA_V0_aPT2VyTMudrs8YLOr_5GgyA1D52": dopplerPhases.gp4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1I-uC4YbJsLM-RAXCZxNF3vd5sQiyhlBEjjDCEiI31JCLdO1JPVssnHaMU4EG-ltyyPuLq5gHYj9lMzyz7hyxNuCs-5OoDVKImrKTe21mXZ-Zu5I5Deqhh5Zn_hA": dopplerPhases.em,
+    // gamma falchions
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d7v6tYK1iLs-SA1iXwON7sd5tQDmjmRg1jC2Nm5z8cBTLN1F4TowmFu4P4xaxkIHjMOrhs1CLjo5FxCj83XxN6Cs_6upWUKJ3_PLShg6SL_RjttqUSV6v": dopplerPhases.gp1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d7v6tYK1iLs-SA1iXwON7sd5tQDmjmRg1jC2Nm5z8cxTLN1F4ToxxF-4P4BTtl4DvZem04wbejY5AyyqsjS0a6Xw4tuYFVvcmrvfRhw2TL_RjttGzwP08": dopplerPhases.gp2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d7v6tYK1iLs-SA1iXwON7sd5tQDmjmRg1jC2Nm5z8chTLN1F4Tox2EecPuha9m4bhZuLhtQTZid4UxCT8h39PvCo54egAVqF2-PaF3QGSL_RjtnjgxS7B": dopplerPhases.gp3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d7v6tYK1iLs-SA1iXwON7sd5tQDmjmRg1jC2Nm5z8dRTLN1F4Tox2RO8NtxG9kYCxYbvisw3bj9lByCyo3ylKuy9stboEUqcn_a3RiFuVL_Rjtvg0XKwV": dopplerPhases.gp4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1d7v6tYK1iLs-SA1iVzOtkse1tcCSyhx8rtjSfn4vGLSLANkI-WZEiR-cOu0Hrm9S1Nunm41PejopGny_-iStBuys5sukBVvYjrqTV2RaBb-OVFNXjzg": dopplerPhases.em,
+    // gamma huntsman
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1P7vG6YadsLM-SA1iXwON7sd5tQDmjmRg1jC2Nm5z8cBTLN1F4Tox4R7JZs0bsldLnMurg5VfWg4wUyyn72yhIuiY6tu1UBaAlrKDT2Q3HL_Rjtkcw7QQm": dopplerPhases.gp1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1P7vG6YadsLM-SA1iXwON7sd5tQDmjmRg1jC2Nm5z8cxTLN1F4TowiQ-MD5xe_moa1P-7ltA2IjIlNz3_7jiwd5yw44-YLB6Zzr6LWjQ6VL_RjttkcOtMw": dopplerPhases.gp2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1P7vG6YadsLM-SA1iXwON7sd5tQDmjmRg1jC2Nm5z8chTLN1F4ToxwTLFe5EO5x4LhYuvi5w3eiIwRyi2qjXgYvyZj4ugCWKssr6XRhwiTL_RjthxPDqn6": dopplerPhases.gp3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1P7vG6YadsLM-SA1iXwON7sd5tQDmjmRg1jC2Nm5z8dRTLN1F4TowjF-ULthGxkdDhZuqw4A3diYwTyiX33S8f5yto4rkKUKsirqzTigySL_RjtsSe7bgM": dopplerPhases.gp4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1P7vG6YadsLM-SA1iVzOtkse1tcCSyhx8rtjSfn4vGLSLANkI-A5d0Q7EI4BPqwdHlNe3m4Q3Zj4IQnn6s2ilJ6y5i5r4AU_cg-qaBiBaBb-MAj17m6g": dopplerPhases.em,
+    // gamma daggers
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1L-uGmV6VgH_eSA2qR_up5oPFlSjuMhRUmoDjUpYPwJiPTcAIhApZzQ7EN5BexxobmYbmw7lDb2d9FyiT6iSgcvC9ssb4KVqJ0qPHJz1aWdVHoWzY": dopplerPhases.gp1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1L-uGmV6VgH_eSA2qR_up5oPFlSjuMhRUmoDjXpYPwJiPTcAQnD8YhTbML50btkobnNu7m5ACL2owRzHj62igYvy1q5-tRUaEt-KbJz1aWfS6Wzvg": dopplerPhases.gp2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1L-uGmV6VgH_eSA2qR_up5oPFlSjuMhRUmoDjWpYPwJiPTcFV2W5p3TeUDtUS4lIaxY7zgsgGLiIkUzHj83ChJuyZjt7lWB_cmqaDJz1aW8z9pbLE": dopplerPhases.gp3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1L-uGmV6VgH_eSA2qR_up5oPFlSjuMhRUmoDjRpYPwJiPTcFB2DJB3F-4LsBG_kd21Ne23tVPait9HmX6t2n5P6i1q5uoHAKJwq6TJz1aWm5wQ7fM": dopplerPhases.gp4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL6kJ_m-B1L-uGmV6VgH_WeC3WRzepJveB7TSW2nAcitwKJk4jxNWWXaAYgXMBwEe5btxKwx9O1Pu-0tg3ZjN1Bzi782iwa6i1otroAVqAh5OSJ2JW4jdt1": dopplerPhases.em,
+    // gamma glocks
+    // fn, mw
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL2kpnj9h1a4s2paalgIc-XAXeAzetkj_FhTjq2xCIgvzKGkbD1KCzPKhhzD5d3QORbuxjrk4C1NLzm5Abcj44Uyi342HlI6ixi5edRAKp0-KGBkUifZrIv8MDM": dopplerPhases.gp1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL2kpnj9h1a4s2paalgIc-XAXeAzetkj_FhTjq2xyIgvzKGkbD1KCzPKhgnC5pwTLNYsRLrlNXlMe-05gDZ3toWyCmqhyhP5y9r6udQWKIk__XUkUifZoShMfFw": dopplerPhases.gp2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL2kpnj9h1a4s2paalgIc-XAXeAzetkj_FhTjq2xiIgvzKGkbD1KCzPKhgmWcN0FLJYtUK7k4DgMuOx7g3ajNhAyH37iygc6ypt5-pQUassqaCFkUifZvBAXI_s": dopplerPhases.gp3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL2kpnj9h1a4s2paalgIc-XAXeAzetkj_FhTjq2wSIgvzKGkbD1KCzPKhhxC5FyRbII4Ua_ltDhY-Ln41fW2I1Ayn_9ii5P7Xpr5ekHV6Mg__HekUifZpA8glcU": dopplerPhases.gp4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL2kpnj9h1a4s2rZaF_IfyXMWqR0-x6tehzSi2MkhEosDa6lob-KT-JPwZzA5J4F-8Mt0a-ktTvNeyws1PfjIsQyiX9h3gYvSpr5bwFWash-7qX0V9IgS2WPw": dopplerPhases.em,
+    // ft, ww
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL2kpnj9h1a4s2paalgIc-XAXeAzetkj_FhTjq2xCIgvzKGkbD0JC_OK1s-DZB4RuVcu0Tuk9TvPuyw5AWIiowUxCioii9A5yppsOkGU6ol8q3U3BaBb-O90lrtcQ": dopplerPhases.gp1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL2kpnj9h1a4s2paalgIc-XAXeAzetkj_FhTjq2xyIgvzKGkbD0JC_OK1s-CZEmFuUJ5hbsm9WyZuLr71OIgokRxH75ji4Y5nxi5u0BBPYs-aSGjBaBb-Mq3WZThA": dopplerPhases.gp2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL2kpnj9h1a4s2paalgIc-XAXeAzetkj_FhTjq2xiIgvzKGkbD0JC_OK1s-CptwReUJshXtwNeyZb605ATZ3owTziz_iiIa735pt70HBKVx-KPV3haBb-PioPG43g": dopplerPhases.gp3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL2kpnj9h1a4s2paalgIc-XAXeAzetkj_FhTjq2wSIgvzKGkbD0JC_OK1s-XsYjTLFbthbux9PuY77r4QGM2IIQxH-tiS9PvydusedXUad086feiRaBb-OUVddLaw": dopplerPhases.gp4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL2kpnj9h1a4s2rZaF_IfyXMWqR0-x6tehzSi2MkhEosDa6l4r9KD7KcFUoCsAhFrUL4BO_wNXgMbjhsgOIj41Cyn3-i39A6S44se9RU6Zz-qTJz1aW80BuuuM": dopplerPhases.em,
+    // bs
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL2kpnj9h1a4s2paalgIc-XAXeAzetkj_FhTjq2xCIgvzKGkbDxJCrRJxgmWJZ3FuIO5kHqxoG2ZLy0slHYjIJBy3_5jCgcvXtq5b0DAvIlr_bfkUifZuUEOhNg": dopplerPhases.gp1,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL2kpnj9h1a4s2paalgIc-XAXeAzetkj_FhTjq2xyIgvzKGkbDxJCrRJxhxXJZ0F-MOtxHuxNflM-7g4lPbiYlGmH75jS1O63096-4KV6EjrKSCkUifZjlFqmva": dopplerPhases.gp2,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL2kpnj9h1a4s2paalgIc-XAXeAzetkj_FhTjq2xiIgvzKGkbDxJCrRJxglXJZ2TbJZs0W-wdThMOi2tgbdgo0Wy379jipKu3054bxUWKIl-PfUkUifZgAYNJ9_": dopplerPhases.gp3,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL2kpnj9h1a4s2paalgIc-XAXeAzetkj_FhTjq2wSIgvzKGkbDxJCrRJxglW8MmE7QL5kS7xNfuNOrl4QDbi40UzC_7hyof7SdrsOwKA6Mk_fbQkUifZmR-IxWr": dopplerPhases.gp4,
+    "i0CoZ81Ui0m-9KwlBY1L_18myuGuq1wfhWSaZgMttyVfPaERSR0Wqmu7LAocGIGz3UqlXOLrxM-vMGmW8VNxu5Dx60noTyL2kpnj9h1a4s2rZaF_IfyXMWqR0-x6tehzSi2MkhEosDa6kor4NzKJagcnXpp0QLFf4UOxktXjNLzjsgaP3oJEn3r4h3sY6nxi5r4AWfV3-bqX0V9xsO79gQ": dopplerPhases.em
+  };
+
+  // src/shared/config.ts
+  var DOMAINS = {
+    com: "https://csboard.com",
+    trade: "https://csboard.trade"
+  };
+  var CACHE_TTL_MS = 24 * 60 * 60 * 1e3;
+  var SITE_BASE = DOMAINS.com;
+
+  // src/shared/csfloat-lookup.ts
+  var WEAR_RANGES = {
+    "Factory New": { min: 0, max: 0.07 },
+    "Minimal Wear": { min: 0.07, max: 0.15 },
+    "Field-Tested": { min: 0.15, max: 0.38 },
+    "Well-Worn": { min: 0.38, max: 0.45 },
+    "Battle-Scarred": { min: 0.45, max: 1 }
+  };
+  var WEARS = Object.keys(WEAR_RANGES);
+
+  // src/shared/items.ts
+  var logger2 = createLogger("items");
+  var getCsboardLink = (marketHashName, dopplerPhase) => {
+    let name = marketHashName;
+    if (dopplerPhase) {
+      if (/Doppler\s*\(/.test(name)) {
+        name = name.replace(/(Doppler)(\s*\()/, `$1 ${dopplerPhase}$2`);
+      } else if (/Doppler\b/.test(name)) {
+        name = name.replace(/(Doppler)\b/, `$1 ${dopplerPhase}`);
+      } else {
+        name += ` ${dopplerPhase}`;
+      }
+    }
+    const slug = name.toLowerCase().replace(/™/g, "").replace(/[()]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+    return `${SITE_BASE}/en/items/${slug}?mode=buy`;
+  };
+
+  // src/shared/inject.ts
+  var injectScript = (scriptString, _toRemove, _id, executeAndReturn) => {
+    try {
+      const tempEl = document.createElement("div");
+      tempEl.setAttribute("onreset", `${scriptString};`);
+      tempEl.dispatchEvent(new CustomEvent("reset"));
+      tempEl.removeAttribute("onreset");
+      tempEl.remove();
+      if (executeAndReturn) {
+        const result = document.querySelector("body")?.getAttribute(executeAndReturn) ?? null;
+        if (result !== null) {
+          document.querySelector("body")?.removeAttribute(executeAndReturn);
+        }
+        return result;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  // src/shared/steam-fees.ts
+  var logger3 = createLogger("steam-fees");
+  var DEFAULT_WALLET_FEES = {
+    currencyId: 1,
+    country: "US",
+    feePercent: 0.05,
+    feeBase: 0,
+    feeMinimum: 1,
+    publisherFeePercent: 0.1,
+    balance: null,
+    fromPage: false
+  };
+  var WALLET_ATTR = "csboardWalletInfo";
+  var cachedWallet = null;
+  function normalizeWalletFeeInfo(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const value = raw;
+    const validInteger = (input, max) => typeof input === "number" && Number.isSafeInteger(input) && input >= 0 && input <= max;
+    const validRate = (input) => typeof input === "number" && Number.isFinite(input) && input >= 0 && input <= 0.5;
+    if (!validInteger(value.currencyId, 100) || value.currencyId < 1) return null;
+    if (typeof value.country !== "string" || !/^[A-Z]{2}$/.test(value.country)) return null;
+    if (!validRate(value.feePercent) || !validRate(value.publisherFeePercent)) return null;
+    if (!validInteger(value.feeBase, 1e6)) return null;
+    if (!validInteger(value.feeMinimum, 1e6)) return null;
+    if (value.balance !== null && !validInteger(value.balance, Number.MAX_SAFE_INTEGER)) return null;
+    return {
+      currencyId: value.currencyId,
+      country: value.country,
+      feePercent: value.feePercent,
+      feeBase: value.feeBase,
+      feeMinimum: value.feeMinimum,
+      publisherFeePercent: value.publisherFeePercent,
+      balance: value.balance,
+      fromPage: value.fromPage === true
+    };
+  }
+  function getWalletFeeInfo() {
+    if (cachedWallet) return cachedWallet;
+    document.body?.removeAttribute(WALLET_ATTR);
+    const script2 = `
+    try {
+      var w = (typeof g_rgWalletInfo !== 'undefined' && g_rgWalletInfo) ? g_rgWalletInfo : null;
+      var out = null;
+      if (w) {
+        out = {
+          currencyId: parseInt(w.wallet_currency, 10),
+          country: (typeof g_strCountryCode !== 'undefined' && g_strCountryCode) ? String(g_strCountryCode).toUpperCase() : String(w.wallet_country || '').toUpperCase(),
+          feePercent: parseFloat(w.wallet_fee_percent),
+          feeBase: parseInt(w.wallet_fee_base, 10),
+          feeMinimum: parseInt(w.wallet_fee_minimum, 10),
+          publisherFeePercent: parseFloat(w.wallet_publisher_fee_percent_default),
+          balance: (w.wallet_balance !== undefined && w.wallet_balance !== null) ? parseInt(w.wallet_balance, 10) : null
+        };
+      }
+      document.querySelector('body').setAttribute('${WALLET_ATTR}', JSON.stringify(out));
+    } catch (e) {
+      document.querySelector('body').setAttribute('${WALLET_ATTR}', 'null');
+    }
+  `;
+    const raw = injectScript(script2, true, "csboardWalletInfo", WALLET_ATTR);
+    try {
+      const parsed = raw ? JSON.parse(raw) : null;
+      const normalized = normalizeWalletFeeInfo({ ...parsed, fromPage: true });
+      if (normalized) {
+        cachedWallet = normalized;
+        logger3.debug("Wallet info read from page", {
+          currencyId: cachedWallet.currencyId,
+          country: cachedWallet.country,
+          publisherFeePercent: cachedWallet.publisherFeePercent
+        });
+        return cachedWallet;
+      }
+    } catch {
+    }
+    logger3.warn("g_rgWalletInfo unavailable \u2014 using USD/CS2 fee defaults");
+    cachedWallet = DEFAULT_WALLET_FEES;
+    return cachedWallet;
+  }
+  function buyerPaysForReceived(received, wallet) {
+    const safeReceived = Math.max(0, Math.floor(received));
+    const steamFee = Math.floor(
+      Math.max(safeReceived * wallet.feePercent, wallet.feeMinimum) + wallet.feeBase
+    );
+    const publisherFee = wallet.publisherFeePercent > 0 ? Math.floor(Math.max(safeReceived * wallet.publisherFeePercent, 1)) : 0;
+    return {
+      received: safeReceived,
+      steamFee,
+      publisherFee,
+      fees: steamFee + publisherFee,
+      buyerPays: safeReceived + steamFee + publisherFee
+    };
+  }
+  function receivedForBuyerPays(buyerPays, wallet) {
+    const target = Math.max(0, Math.floor(buyerPays));
+    const estimate = Math.floor(
+      (target - wallet.feeBase) / (wallet.feePercent + wallet.publisherFeePercent + 1)
+    );
+    let received = Math.max(0, estimate);
+    let split = buyerPaysForReceived(received, wallet);
+    let undershot = false;
+    for (let i = 0; i < 1e3 && split.buyerPays !== target; i += 1) {
+      if (split.buyerPays > target) {
+        if (undershot) {
+          received -= 1;
+          split = buyerPaysForReceived(received, wallet);
+          break;
+        }
+        received -= 1;
+        undershot = true;
+      } else {
+        received += 1;
+      }
+      split = buyerPaysForReceived(received, wallet);
+    }
+    return split;
+  }
+  var CURRENCY_SIGNS = {
+    1: "$",
+    2: "\xA3",
+    3: "\u20AC",
+    4: "CHF ",
+    5: "\u20BD",
+    6: "z\u0142",
+    7: "R$",
+    8: "\xA5",
+    9: "kr ",
+    10: "Rp ",
+    11: "RM ",
+    12: "\u20B1",
+    13: "S$",
+    14: "\u0E3F",
+    15: "\u20AB",
+    16: "\u20A9",
+    17: "\u20BA",
+    18: "\u20B4",
+    19: "MX$",
+    20: "C$",
+    21: "A$",
+    22: "NZ$",
+    23: "\xA5",
+    24: "\u20B9",
+    25: "CLP$",
+    26: "S/",
+    27: "COL$",
+    28: "R ",
+    29: "HK$",
+    30: "NT$",
+    31: "SR ",
+    32: "AED ",
+    34: "ARS$",
+    35: "\u20AA",
+    37: "\u20B8",
+    38: "KD ",
+    39: "QR ",
+    40: "\u20A1",
+    41: "UYU$",
+    42: "BYN "
+  };
+  function formatWalletAmount(minorUnits, wallet) {
+    const sign = CURRENCY_SIGNS[wallet.currencyId] ?? "";
+    const value = minorUnits / 100;
+    const formatted = new Intl.NumberFormat("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    }).format(value);
+    return `${sign}${formatted}`;
+  }
+
+  // src/shared/market-orders.ts
+  var logger4 = createLogger("market-orders");
+  var MIN_REQUEST_GAP_MS = 1200;
+  var ORDER_BOOK_TTL_MS = 3 * 60 * 1e3;
+  var RATE_LIMIT_COOLDOWN_MS = 90 * 1e3;
+  var REQUEST_TIMEOUT_MS = 12e3;
+  var NAMEID_CACHE_KEY = "csboard_market_nameids";
+  function classifyMarketReadHttpStatus(status) {
+    if (status === 401 || status === 403) return "AUTH_EXPIRED";
+    if (status === 429) return "RATE_LIMITED";
+    if (status >= 500) return "NETWORK_ERROR";
+    if (status >= 400) return "API_ERROR";
+    return null;
+  }
+  function isSteamLoginRedirect(resp) {
+    return /steamcommunity\.com\/(?:login|openid)(?:\/|\?|$)/i.test(resp.url);
+  }
+  function looksLikeSteamLoginHtml(raw) {
+    return /(?:id=["']login_form["']|g_steamID\s*=\s*(?:false|["']{2})|Sign In[^<]{0,30}Steam)/i.test(raw);
+  }
+  var lastRequestAt = 0;
+  var cooldownUntil = 0;
+  var chain = Promise.resolve();
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+  function isRateLimited() {
+    return Date.now() < cooldownUntil;
+  }
+  function rateLimitSecondsLeft() {
+    return Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1e3));
+  }
+  function enterCooldown() {
+    cooldownUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
+    logger4.warn("Steam rate-limited us \u2014 pausing market requests", {
+      seconds: Math.ceil(RATE_LIMIT_COOLDOWN_MS / 1e3)
+    });
+  }
+  async function gated(fn) {
+    const run = chain.then(async () => {
+      const wait = lastRequestAt + MIN_REQUEST_GAP_MS - Date.now();
+      if (wait > 0) await sleep(wait);
+      lastRequestAt = Date.now();
+      return fn();
+    });
+    chain = run.catch(() => void 0);
+    return run;
+  }
+  async function fetchWithTimeout(url, accept) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      return await fetch(url, {
+        credentials: "same-origin",
+        headers: { Accept: accept },
+        signal: ctrl.signal
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  var nameIdMemo = /* @__PURE__ */ new Map();
+  async function readNameIdCache() {
+    try {
+      const data = await chrome.storage.local.get(NAMEID_CACHE_KEY);
+      return data[NAMEID_CACHE_KEY] ?? {};
+    } catch {
+      return {};
+    }
+  }
+  async function writeNameId(marketHashName, id) {
+    try {
+      const cache = await readNameIdCache();
+      cache[marketHashName] = id;
+      await chrome.storage.local.set({ [NAMEID_CACHE_KEY]: cache });
+    } catch {
+    }
+  }
+  function primeItemNameId(marketHashName, id) {
+    if (!marketHashName || marketHashName.length > 512 || !/^\d{1,20}$/.test(id)) return;
+    nameIdMemo.set(marketHashName, id);
+    void writeNameId(marketHashName, id);
+  }
+  async function resolveItemNameId(marketHashName) {
+    if (!marketHashName || marketHashName.length > 512 || marketHashName === "__proto__") {
+      return Fail("Invalid Steam market name", "VALIDATION_ERROR", false);
+    }
+    const memo = nameIdMemo.get(marketHashName);
+    if (memo) return Ok(memo);
+    const cache = await readNameIdCache();
+    const cached = cache[marketHashName];
+    if (typeof cached === "string" && /^\d{1,20}$/.test(cached)) {
+      nameIdMemo.set(marketHashName, cached);
+      return Ok(cached);
+    }
+    if (isRateLimited()) {
+      return Fail(`Steam rate limit \u2014 retry in ${rateLimitSecondsLeft()}s`, "RATE_LIMITED", true);
+    }
+    const url = `https://steamcommunity.com/market/listings/730/${encodeURIComponent(marketHashName)}`;
+    try {
+      const resp = await gated(() => fetchWithTimeout(url, "text/html"));
+      const httpError = classifyMarketReadHttpStatus(resp.status);
+      if (httpError === "RATE_LIMITED") {
+        enterCooldown();
+        return Fail("Steam rate limit (429) on listing page", "RATE_LIMITED", true);
+      }
+      if (httpError === "AUTH_EXPIRED" || isSteamLoginRedirect(resp)) {
+        return Fail("Steam session expired while loading market prices", "AUTH_EXPIRED", false);
+      }
+      if (!resp.ok) {
+        return Fail(
+          `Listing page HTTP ${resp.status}`,
+          httpError ?? "NETWORK_ERROR",
+          httpError === "NETWORK_ERROR"
+        );
+      }
+      const html = await resp.text();
+      if (looksLikeSteamLoginHtml(html)) {
+        return Fail("Steam session expired while loading market prices", "AUTH_EXPIRED", false);
+      }
+      const match = /Market_LoadOrderSpread\(\s*(\d+)\s*\)/.exec(html);
+      const id = match?.[1];
+      if (!id || !/^\d{1,20}$/.test(id)) {
+        return Fail("No order book for this item", "STEAM_DOM_ERROR", false);
+      }
+      nameIdMemo.set(marketHashName, id);
+      await writeNameId(marketHashName, id);
+      logger4.debug("Resolved item_nameid", { marketHashName, id });
+      return Ok(id);
+    } catch (err) {
+      return Fail(err instanceof Error ? err.message : String(err), "NETWORK_ERROR", true);
+    }
+  }
+  var bookCache = /* @__PURE__ */ new Map();
+  function parseMinorUnits(raw) {
+    if (raw === null || raw === void 0) return null;
+    if (typeof raw === "string" && !/^\d+$/.test(raw)) return null;
+    const n = typeof raw === "number" ? raw : Number(raw);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  }
+  function getCachedOrderBook(marketHashName) {
+    const hit = bookCache.get(marketHashName);
+    if (!hit) return null;
+    if (Date.now() - hit.fetchedAt > ORDER_BOOK_TTL_MS) return null;
+    return hit;
+  }
+  async function getOrderBook(marketHashName, wallet, options = {}) {
+    if (!options.force) {
+      const cached = getCachedOrderBook(marketHashName);
+      if (cached) return Ok(cached);
+    }
+    if (isRateLimited()) {
+      return Fail(`Steam rate limit \u2014 retry in ${rateLimitSecondsLeft()}s`, "RATE_LIMITED", true);
+    }
+    const idResult = await resolveItemNameId(marketHashName);
+    if (!idResult.ok) return idResult;
+    const itemNameId = idResult.value;
+    const params = new URLSearchParams({
+      country: wallet.country,
+      language: "english",
+      currency: String(wallet.currencyId),
+      item_nameid: itemNameId,
+      two_factor: "0"
+    });
+    const url = `https://steamcommunity.com/market/itemordershistogram?${params.toString()}`;
+    try {
+      const resp = await gated(() => fetchWithTimeout(url, "application/json"));
+      const httpError = classifyMarketReadHttpStatus(resp.status);
+      if (httpError === "RATE_LIMITED") {
+        enterCooldown();
+        return Fail("Steam rate limit (429) on order book", "RATE_LIMITED", true);
+      }
+      if (httpError === "AUTH_EXPIRED" || isSteamLoginRedirect(resp)) {
+        return Fail("Steam session expired while loading the order book", "AUTH_EXPIRED", false);
+      }
+      if (!resp.ok) {
+        return Fail(
+          `Order book HTTP ${resp.status}`,
+          httpError ?? "NETWORK_ERROR",
+          httpError === "NETWORK_ERROR"
+        );
+      }
+      const raw = await resp.text();
+      if (looksLikeSteamLoginHtml(raw)) {
+        return Fail("Steam session expired while loading the order book", "AUTH_EXPIRED", false);
+      }
+      let body;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        return Fail("Steam returned an invalid order book response", "API_ERROR", true);
+      }
+      if (body.success !== 1) {
+        return Fail("Steam returned an empty order book", "API_ERROR", true);
+      }
+      const topBuyRow = body.buy_order_graph?.[0];
+      const book = {
+        marketHashName,
+        itemNameId,
+        highestBuyOrder: parseMinorUnits(body.highest_buy_order),
+        lowestSellOrder: parseMinorUnits(body.lowest_sell_order),
+        buyOrderCount: topBuyRow ? topBuyRow[1] : null,
+        fetchedAt: Date.now()
+      };
+      bookCache.set(marketHashName, book);
+      return Ok(book);
+    } catch (err) {
+      return Fail(err instanceof Error ? err.message : String(err), "NETWORK_ERROR", true);
+    }
+  }
+
+  // src/shared/storage.ts
+  var logger5 = createLogger("storage");
+  async function storageGet(key) {
+    try {
+      const result = await chrome.storage.local.get(key);
+      return result[key];
+    } catch (err) {
+      logger5.error("Storage get failed", { key, error: String(err) });
+      return void 0;
+    }
+  }
+  async function getSettings() {
+    const settings = await storageGet(STORAGE_KEYS.SETTINGS);
+    return {
+      ...DEFAULT_SETTINGS,
+      ...settings,
+      portfolioSources: {
+        ...DEFAULT_SETTINGS.portfolioSources,
+        ...settings?.portfolioSources ?? {}
+      }
+    };
+  }
+  var PRICE_CACHE_TTL_MS = 5 * 60 * 1e3;
+
+  // src/shared/enhancements.ts
+  var SITE_SETTING_KEYS = {
+    steam: "showOnSteam",
+    csfloat: "showCsboardPricesOnCsfloat",
+    buff: "showBetterBuffOnBuff"
+  };
+  var SITE_DEFAULTS = {
+    steam: true,
+    csfloat: true,
+    buff: false
+  };
+  async function isSiteEnabled(site) {
+    try {
+      const settings = await getSettings();
+      if (settings.enhancementsEnabled === false) return false;
+      const stored = settings[SITE_SETTING_KEYS[site]];
+      return typeof stored === "boolean" ? stored : SITE_DEFAULTS[site];
+    } catch {
+      return SITE_DEFAULTS[site];
+    }
+  }
+  function whenSiteEnabled(site, start) {
+    void isSiteEnabled(site).then((enabled) => {
+      if (enabled) start();
+    });
+  }
+
+  // src/content-scripts/steam/market.ts
+  var logger6 = createLogger("market");
+  var MarketScript = class _MarketScript {
+    observer = null;
+    itemPrice = null;
+    itemName = null;
+    /** Real CSBOARD minAsk in USD cents (csgoskins feed), keyed "name|phase". */
+    csboardCents = null;
+    static RETRY_INTERVAL_MS = 1e3;
+    static MAX_RETRIES = 10;
+    async init() {
+      logger6.info("Initializing market page");
+      this.itemName = this.getItemNameFromPage();
+      if (!this.itemName) {
+        logger6.warn("Could not determine item name from page");
+        return;
+      }
+      await this.loadCsboardPrice();
+      await this.fetchPrice();
+      this.waitForListings(0);
+      this.loadOrderBook().catch(
+        (err) => logger6.debug("Order book unavailable", { error: String(err) })
+      );
+    }
+    destroy() {
+      this.observer?.disconnect();
+      this.observer = null;
+    }
+    // --- Price Fetch (one-time per page) ---
+    async fetchPrice() {
+      if (!this.itemName) return;
+      const result = await sendTypedMessage({
+        type: "GET_PRICES",
+        data: { items: [MarketHashName(this.itemName)] }
+      });
+      const price = result.ok ? result.value[this.itemName] : void 0;
+      if (price) {
+        this.itemPrice = price;
+        this.injectPriceBanner();
+      } else if (!result.ok) {
+        logger6.warn("Failed to fetch price", { item: this.itemName, error: result.error.message });
+      }
+    }
+    // --- CSBOARD price (real minAsk, not buff163) ---
+    //
+    // GET_PRICES never carries `csboard` — the background worker keeps the real
+    // CSBOARD minAsk in its own `csboard_prices` map (csgoskins partner feed,
+    // USD cents, keyed "name|phase"). Same source the CSFloat panel reads, so the
+    // two surfaces can never disagree.
+    async loadCsboardPrice() {
+      if (!this.itemName) return;
+      try {
+        const data = await chrome.storage.local.get("csboard_prices");
+        const map = data["csboard_prices"] ?? {};
+        const cents = map[`${this.itemName}|`];
+        if (typeof cents === "number" && cents > 0) this.csboardCents = cents;
+      } catch {
+      }
+    }
+    // --- Steam Order Book ---
+    //
+    // Adds the two numbers Steam hides on this page: the highest standing buy
+    // order (what an instant sale actually fills at) and what the seller keeps
+    // after the 15% cut. The item_nameid comes off this page's own inline script,
+    // so this costs exactly one JSON request.
+    async loadOrderBook() {
+      if (!this.itemName) return;
+      const idMatch = /Market_LoadOrderSpread\(\s*(\d+)\s*\)/.exec(document.documentElement.innerHTML);
+      if (idMatch?.[1]) primeItemNameId(this.itemName, idMatch[1]);
+      const wallet = getWalletFeeInfo();
+      const result = await getOrderBook(this.itemName, wallet);
+      if (!result.ok) {
+        logger6.debug("Order book fetch failed", { error: result.error.message });
+        return;
+      }
+      this.injectOrderBookRow(result.value, wallet);
+    }
+    injectOrderBookRow(book, wallet) {
+      if (!document.getElementById("csboard-market-banner")) this.injectPriceBanner();
+      const banner = document.getElementById("csboard-market-banner");
+      if (!banner || banner.querySelector(".csboard-orderbook")) return;
+      const row = document.createElement("div");
+      row.className = "csboard-orderbook";
+      const bid = book.highestBuyOrder;
+      const ask = book.lowestSellOrder;
+      const parts = [
+        `<span class="csboard-price-item">Steam bid: <strong>${bid !== null ? formatWalletAmount(bid, wallet) : "\u2014"}</strong></span>`,
+        `<span class="csboard-price-item">Steam ask: <strong>${ask !== null ? formatWalletAmount(ask, wallet) : "\u2014"}</strong></span>`
+      ];
+      if (bid !== null) {
+        const net = receivedForBuyerPays(bid, wallet);
+        parts.push(
+          `<span class="csboard-price-item">Instant sell nets: <strong class="csboard-net">${formatWalletAmount(net.received, wallet)}</strong></span>`
+        );
+      }
+      if (bid !== null && ask !== null && ask > 0) {
+        const spread = Math.round((ask - bid) / ask * 100);
+        parts.push(`<span class="csboard-price-item">Spread: <strong>${spread}%</strong></span>`);
+      }
+      row.innerHTML = parts.join("");
+      banner.appendChild(row);
+    }
+    // --- Listings Observer ---
+    waitForListings(attempt) {
+      const table = document.getElementById("searchResultsTable") ?? document.getElementById("searchResultsRows");
+      if (!table) {
+        if (attempt < _MarketScript.MAX_RETRIES) {
+          setTimeout(() => this.waitForListings(attempt + 1), _MarketScript.RETRY_INTERVAL_MS);
+        }
+        return;
+      }
+      this.processListings();
+      this.observer = new MutationObserver(() => this.processListings());
+      this.observer.observe(table, { childList: true, subtree: true });
+    }
+    processListings() {
+      if (!this.itemPrice) return;
+      const listings = document.querySelectorAll(".market_listing_row");
+      listings.forEach((el) => this.processListing(el));
+    }
+    // --- Price Banner ---
+    // Renders with whatever we have. It used to bail unless GET_PRICES returned a
+    // row, which also hid the Steam order book (that row lives inside this
+    // banner) for every item the price feed is missing.
+    injectPriceBanner() {
+      if (document.getElementById("csboard-market-banner") || !this.itemName) return;
+      const price = this.itemPrice ?? {};
+      const parts = ['<span class="csboard-logo">CSBOARD</span>'];
+      if (price.buff163) {
+        parts.push(`<span class="csboard-price-item">Buff163: <strong>$${price.buff163.toFixed(2)}</strong></span>`);
+      }
+      if (price.steam) {
+        parts.push(`<span class="csboard-price-item">Steam: <strong>$${price.steam.toFixed(2)}</strong></span>`);
+      }
+      if (this.csboardCents) {
+        parts.push(`<span class="csboard-price-item">CSBOARD: <strong>$${(this.csboardCents / 100).toFixed(2)}</strong></span>`);
+      }
+      if (price.buff163 && price.steam && price.steam > price.buff163) {
+        const savings = Math.round((price.steam - price.buff163) / price.steam * 100);
+        parts.push(`<span class="csboard-savings">Save ${savings}% on Buff</span>`);
+      }
+      parts.push(`
+      <a href="${getCsboardLink(this.itemName)}" target="_blank" rel="noopener noreferrer" class="csboard-view-btn">
+        View on CSBOARD
+      </a>
+    `);
+      const banner = document.createElement("div");
+      banner.id = "csboard-market-banner";
+      banner.innerHTML = `<div class="csboard-market-banner-inner">${parts.join("")}</div>`;
+      const header = document.querySelector(".market_listing_nav, .market_page_fullwidth");
+      header?.insertAdjacentElement("afterend", banner);
+    }
+    // --- Per-Listing Labels ---
+    processListing(listing) {
+      if (listing.querySelector(".csboard-listing-label") || !this.itemPrice) return;
+      const priceEl = listing.querySelector(
+        ".market_listing_price_with_fee, .market_table_value .normal_price"
+      );
+      if (!priceEl) return;
+      const listingPrice = parseSteamPrice(priceEl.textContent?.trim() ?? "");
+      if (listingPrice === null || !this.itemPrice.buff163) return;
+      const diff = Math.round((listingPrice - this.itemPrice.buff163) / this.itemPrice.buff163 * 100);
+      const label = document.createElement("span");
+      label.className = "csboard-listing-label";
+      label.classList.add(diff > 10 ? "overpriced" : diff > 0 ? "fair" : "underpriced");
+      label.textContent = `${diff > 0 ? "+" : ""}${diff}%`;
+      priceEl.appendChild(label);
+      const inspectLink = listing.querySelector('a[href*="csgo_econ_action_preview"]');
+      if (inspectLink) {
+        this.fetchFloat(listing, inspectLink.getAttribute("href") ?? "");
+      }
+    }
+    // --- Float ---
+    async fetchFloat(listing, inspectLink) {
+      if (!inspectLink || listing.querySelector(".csboard-float-value")) return;
+      const result = await sendTypedMessage({
+        type: "GET_FLOAT",
+        data: { inspectLink }
+      });
+      if (!result.ok || result.value.floatValue === 0) return;
+      const el = document.createElement("span");
+      el.className = "csboard-float-value";
+      el.textContent = `Float: ${result.value.floatValue.toFixed(10)}`;
+      if (result.value.paintSeed) {
+        el.textContent += ` | Seed: ${result.value.paintSeed}`;
+      }
+      const nameEl = listing.querySelector(
+        ".market_listing_item_name_block, .market_listing_item_name"
+      );
+      nameEl?.appendChild(el);
+    }
+    // --- Helpers ---
+    getItemNameFromPage() {
+      const el = document.querySelector(".market_listing_nav a:last-child") ?? document.querySelector(".market_listing_item_name_block .market_listing_item_name");
+      return el?.textContent?.trim() ?? null;
+    }
+  };
+  function parseSteamPrice(text) {
+    const cleaned = text.replace(/[^0-9.,]/g, "");
+    const normalized = cleaned.includes(",") && !cleaned.includes(".") ? cleaned.replace(",", ".") : cleaned.replace(",", "");
+    const value = parseFloat(normalized);
+    return isNaN(value) ? null : value;
+  }
+  var script = new MarketScript();
+  function init() {
+    script.init().catch((err) => {
+      logger6.error("Failed to initialize market", { error: String(err) });
+    });
+  }
+  var bootstrap = () => {
+    init();
+  };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => whenSiteEnabled("steam", bootstrap));
+  } else {
+    whenSiteEnabled("steam", bootstrap);
+  }
+})();

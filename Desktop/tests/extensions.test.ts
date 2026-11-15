@@ -9,20 +9,20 @@ describe('extension asset validation', () => {
     const manifest = JSON.parse(readFileSync('resources/extensions/csfloat-market-checker/manifest.json', 'utf8'));
     expect(extensionId(manifest.key)).toBe('jjicbefpemnphinccgikpdaagjebbnhg');
   });
-  it('stages Skins.com under its official extension ID', () => {
-    const manifest = JSON.parse(readFileSync('resources/extensions/skinscom/manifest.json', 'utf8'));
-    expect(extensionId(manifest.key)).toBe('inlmjddlgofjocncdogkelkfbgkecphn');
+  it.each([['skinscom', 'inlmjddlgofjocncdogkelkfbgkecphn'], ['csboard', 'lbaohfibjjcofpfcljmmffenioebpipl']])('stages %s under its official extension ID', (key, id) => {
+    const manifest = JSON.parse(readFileSync(`resources/extensions/${key}/manifest.json`, 'utf8'));
+    expect(extensionId(manifest.key)).toBe(id);
 
     const fixtureRoot = mkdtempSync(join(tmpdir(), 'sam-skinscom-test-'));
     const dataDir = join(fixtureRoot, 'data');
     try {
       const sourceRoot = join(fixtureRoot, 'source');
       mkdirSync(sourceRoot);
-      cpSync('resources/extensions/skinscom', join(sourceRoot, 'skinscom'), { recursive: true });
-      const pkg = stageExtensions(sourceRoot, dataDir).find(({ key }) => key === 'skinscom');
+      cpSync(`resources/extensions/${key}`, join(sourceRoot, key), { recursive: true });
+      const pkg = stageExtensions(sourceRoot, dataDir).find(pkg => pkg.key === key);
       expect(pkg?.compatibilityStatus).toBe('installed');
-      expect(pkg?.actualId).toBe('inlmjddlgofjocncdogkelkfbgkecphn');
-      expect(pkg?.path).toContain('inlmjddlgofjocncdogkelkfbgkecphn');
+      expect(pkg?.actualId).toBe(id);
+      expect(pkg?.path).toContain(id);
       expect(JSON.parse(readFileSync(join(pkg!.path!, 'manifest.json'), 'utf8')).key).toBe(manifest.key);
     } finally {
       rmSync(fixtureRoot, { recursive: true, force: true });

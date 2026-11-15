@@ -1,0 +1,656 @@
+:root {
+  color-scheme: dark;
+  --accent: #4f8ef7;
+  --accent-hover: #6a9eff;
+  --green: #2ed47a;
+  --amber: #f3b54a;
+  --red: #f16a6a;
+  --bg-page: #0b0c11;
+  --bg-surface: #13151d;
+  --bg-raised: #191c26;
+  --text-primary: #f0f1f5;
+  --text-secondary: #a7abba;
+  --text-tertiary: #727789;
+  --divider: rgba(255, 255, 255, 0.08);
+  --focus: rgba(79, 142, 247, 0.42);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  width: 400px;
+  min-height: 520px;
+  max-height: 620px;
+  margin: 0;
+  overflow-y: auto;
+  color: var(--text-primary);
+  background: var(--bg-page);
+  font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+button,
+select,
+input[type="checkbox"],
+summary {
+  cursor: pointer;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+summary:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--divider);
+  background: rgba(19, 21, 29, 0.96);
+  backdrop-filter: blur(12px);
+}
+
+.logo {
+  color: var(--accent);
+  font-size: 16px;
+  font-weight: 850;
+  letter-spacing: 0.08em;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/*
+  A 400px popup has no room for a labelled field here, so the select carries an
+  aria-label and sizes to its own text instead of stretching like the settings
+  selects below it.
+*/
+.lang-select {
+  width: auto;
+  min-height: 26px;
+  padding: 3px 22px 3px 8px;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.connection-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 4px 8px;
+  border: 1px solid var(--divider);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  background: var(--bg-page);
+  font-size: 11px;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+
+.status-dot.online {
+  background: var(--green);
+  box-shadow: 0 0 0 3px rgba(46, 212, 122, 0.1);
+}
+
+.status-dot.signed-out {
+  background: var(--amber);
+}
+
+.status-dot.offline {
+  background: var(--text-tertiary);
+}
+
+main {
+  display: grid;
+  gap: 10px;
+  padding: 10px;
+}
+
+.card {
+  padding: 14px;
+  border: 1px solid var(--divider);
+  border-radius: 12px;
+  background: var(--bg-surface);
+}
+
+.account-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+}
+
+.account-card .user-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.account-card .btn {
+  flex: 0 0 auto;
+}
+
+/*
+  The only card with a colour of its own, because it is the one state that
+  stops selling outright. Amber like the toolbar "!" and the warning notice;
+  not red, since a single sign-in fixes it.
+*/
+.steam-alert {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  border-color: rgba(243, 181, 74, 0.35);
+  background: #211c14;
+}
+
+.steam-alert .card-title {
+  color: var(--amber);
+}
+
+.steam-alert .supporting-text {
+  margin: 0 0 6px;
+}
+
+.section-heading-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.eyebrow {
+  margin: 0 0 2px;
+  color: var(--text-tertiary);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 720;
+}
+
+.supporting-text,
+.setting-description {
+  color: var(--text-secondary);
+}
+
+.supporting-text {
+  margin: 9px 0 0;
+  font-size: 12px;
+}
+
+.mono-detail {
+  margin: 7px 0 0;
+  overflow-wrap: anywhere;
+  color: var(--text-tertiary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+}
+
+.avatar {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--bg-raised);
+}
+
+.avatar-image {
+  display: block;
+  object-fit: cover;
+}
+
+.avatar-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.03em;
+  user-select: none;
+}
+
+.user-name {
+  overflow: hidden;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badge,
+.state-badge {
+  flex: 0 0 auto;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.badge {
+  color: #dbe8ff;
+  background: rgba(79, 142, 247, 0.2);
+}
+
+.state-badge.neutral {
+  color: var(--text-secondary);
+  background: var(--bg-raised);
+}
+
+.state-badge.good {
+  color: var(--green);
+  background: rgba(46, 212, 122, 0.12);
+}
+
+.state-badge.warn {
+  color: var(--amber);
+  background: rgba(243, 181, 74, 0.12);
+}
+
+.state-badge.bad {
+  color: var(--red);
+  background: rgba(241, 106, 106, 0.12);
+}
+
+.field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.field {
+  display: grid;
+  gap: 5px;
+}
+
+.field-label {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 620;
+}
+
+select,
+input[type="text"] {
+  width: 100%;
+  min-height: 36px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  color: var(--text-primary);
+  background: var(--bg-raised);
+}
+
+select {
+  padding: 7px 28px 7px 9px;
+}
+
+input[type="text"] {
+  padding: 7px 10px;
+}
+
+select:disabled,
+input:disabled,
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
+}
+
+/*
+  Site rows are a list, not four independent settings blocks: they share one
+  hairline grid so the eye reads "three sites, three switches" in one pass.
+*/
+.toggle-list {
+  display: grid;
+  margin-top: 8px;
+  border: 1px solid var(--divider);
+  border-radius: 9px;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 38px;
+  padding: 6px 10px;
+}
+
+.toggle-row + .toggle-row {
+  border-top: 1px solid var(--divider);
+}
+
+.card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--divider);
+}
+
+.footer-status {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.footer-status .setting-description {
+  display: inline;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.setting-row,
+.source-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.setting-row {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--divider);
+}
+
+.setting-title,
+.setting-description {
+  display: block;
+}
+
+.setting-title {
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 620;
+}
+
+.setting-description {
+  margin-top: 2px;
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+.switch {
+  position: relative;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 20px;
+}
+
+.switch input {
+  position: absolute;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+}
+
+.switch-track {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: #343846;
+  transition: background 120ms ease;
+}
+
+.switch-track::after {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  content: "";
+  transition: transform 120ms ease;
+}
+
+.switch input:checked + .switch-track {
+  background: var(--accent);
+}
+
+.switch input:checked + .switch-track::after {
+  transform: translateX(16px);
+}
+
+.switch input:focus-visible + .switch-track {
+  box-shadow: 0 0 0 3px var(--focus);
+}
+
+.btn,
+.text-button {
+  border: 0;
+  font-weight: 650;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 8px 13px;
+  border-radius: 8px;
+  text-decoration: none;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.btn-primary {
+  color: #fff;
+  background: var(--accent);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.btn-secondary {
+  border: 1px solid var(--divider);
+  color: var(--text-primary);
+  background: var(--bg-raised);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: #222633;
+}
+
+.btn-danger-quiet {
+  border: 1px solid rgba(241, 106, 106, 0.25);
+  color: var(--red);
+  background: transparent;
+}
+
+.btn-compact {
+  min-height: 30px;
+  padding: 5px 9px;
+  font-size: 11px;
+}
+
+.text-button {
+  padding: 3px 0;
+  color: var(--accent);
+  background: transparent;
+  font-size: 11px;
+}
+
+.text-button:hover:not(:disabled) {
+  color: var(--accent-hover);
+}
+
+.pair-help {
+  display: block;
+  margin-top: 6px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
+.pair-help .text-button {
+  text-decoration: none;
+}
+
+.source-list {
+  display: grid;
+  gap: 0;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 1px solid var(--divider);
+  border-radius: 9px;
+}
+
+.source-row {
+  min-height: 40px;
+  padding: 7px 10px;
+}
+
+.source-row + .source-row {
+  border-top: 1px solid var(--divider);
+}
+
+.source-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.metrics > div {
+  min-width: 0;
+  padding: 7px;
+  border-radius: 7px;
+  background: var(--bg-raised);
+}
+
+.metric-label,
+.metric-value {
+  display: block;
+}
+
+.metric-label {
+  color: var(--text-tertiary);
+  font-size: 9px;
+  text-transform: uppercase;
+}
+
+.metric-value {
+  margin-top: 2px;
+  overflow: hidden;
+  font-size: 10px;
+  font-weight: 620;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.button-row {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.privacy-disclosure {
+  margin-top: 10px;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.privacy-disclosure summary {
+  color: var(--text-tertiary);
+  font-weight: 650;
+}
+
+.privacy-disclosure p {
+  margin: 6px 0 0;
+}
+
+.notice {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  padding: 9px 11px;
+  border: 1px solid rgba(79, 142, 247, 0.25);
+  border-radius: 9px;
+  color: #dbe8ff;
+  background: #18233a;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+  font-size: 11px;
+}
+
+.notice.error {
+  border-color: rgba(241, 106, 106, 0.3);
+  color: #ffd5d5;
+  background: #321b22;
+}
+
+.notice.success {
+  border-color: rgba(46, 212, 122, 0.3);
+  color: #d7ffe9;
+  background: #153025;
+}
+
+.notice.warning {
+  border-color: rgba(244, 190, 68, 0.32);
+  color: #ffedbe;
+  background: #332817;
+}

@@ -54,6 +54,7 @@ export interface WebsiteMatchConfig {
 export type ExtensionKey =
   | "betterfloat"
   | "csmoney"
+  | "csboard"
   | "cs2-trader"
   | "csfloat-market-checker"
   | "proton-vpn"
