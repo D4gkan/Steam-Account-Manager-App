@@ -35,17 +35,17 @@ class CsfloatExtensionContractTest {
     @Test
     fun productionContractPinsTheReviewedOfficialPackage() {
         assertEquals(
-            "https://addons.mozilla.org/firefox/downloads/file/4957680/csgofloat-5.17.0.xpi",
+            "https://addons.mozilla.org/firefox/downloads/file/5323766/csgofloat-5.19.4.xpi",
             CsfloatExtensionContract.XPI_URL,
         )
         assertEquals("{194d0dc6-7ada-41c6-88b8-95d7636fe43c}", CsfloatExtensionContract.ID)
-        assertEquals("5.17.0", CsfloatExtensionContract.VERSION)
+        assertEquals("5.19.4", CsfloatExtensionContract.VERSION)
         assertEquals(2, CsfloatExtensionContract.SIGNED_STATE)
         assertEquals(
-            "70C540B8B1DF125596EF615FE37028542DE4D92B3816AD81EB6AD5CE3D11798D",
+            "0F83565B10B694E4E136362E99637811193A6350417FA227C08599B260BE71E7",
             CsfloatExtensionContract.SHA256,
         )
-        assertTrue(CsfloatExtensionContract.isExpected(CsfloatExtensionContract.ID, "5.17.0", 2))
+        assertTrue(CsfloatExtensionContract.isExpected(CsfloatExtensionContract.ID, "5.19.4", 2))
         assertFalse(CsfloatExtensionContract.isExpected(CsfloatExtensionContract.ID, "5.17.1", 2))
     }
 
@@ -54,7 +54,7 @@ class CsfloatExtensionContractTest {
         assertEquals(
             """Extension: CSFloat Market Checker
 ID: {194d0dc6-7ada-41c6-88b8-95d7636fe43c}
-Version: 5.17.0
+Version: 5.19.4
 Permissions (2):
 • storage
 • alarms
@@ -76,14 +76,14 @@ Data collection (1):
 
     @Test
     fun artifactAndPopupRejectEveryReviewedMetadataMismatch() {
-        assertTrue(CsfloatExtensionContract.artifactMatches(7_011_169, CsfloatExtensionContract.SHA256))
+        assertTrue(CsfloatExtensionContract.artifactMatches(7_476_510, CsfloatExtensionContract.SHA256))
         assertFalse(CsfloatExtensionContract.artifactMatches(7_011_168, CsfloatExtensionContract.SHA256))
-        assertFalse(CsfloatExtensionContract.artifactMatches(7_011_169, "00"))
-        assertTrue(CsfloatExtensionContract.canOpenOfficialPopup(CsfloatExtensionContract.ID, "5.17.0", 2, true))
-        assertFalse(CsfloatExtensionContract.canOpenOfficialPopup(CsfloatExtensionContract.ID, "5.17.0", 2, false))
-        assertFalse(CsfloatExtensionContract.canOpenOfficialPopup("other", "5.17.0", 2, true))
+        assertFalse(CsfloatExtensionContract.artifactMatches(7_476_510, "00"))
+        assertTrue(CsfloatExtensionContract.canOpenOfficialPopup(CsfloatExtensionContract.ID, "5.19.4", 2, true))
+        assertFalse(CsfloatExtensionContract.canOpenOfficialPopup(CsfloatExtensionContract.ID, "5.19.4", 2, false))
+        assertFalse(CsfloatExtensionContract.canOpenOfficialPopup("other", "5.19.4", 2, true))
         assertFalse(CsfloatExtensionContract.canOpenOfficialPopup(CsfloatExtensionContract.ID, "5.17.1", 2, true))
-        assertFalse(CsfloatExtensionContract.canOpenOfficialPopup(CsfloatExtensionContract.ID, "5.17.0", 0, true))
+        assertFalse(CsfloatExtensionContract.canOpenOfficialPopup(CsfloatExtensionContract.ID, "5.19.4", 0, true))
     }
 
     @Test

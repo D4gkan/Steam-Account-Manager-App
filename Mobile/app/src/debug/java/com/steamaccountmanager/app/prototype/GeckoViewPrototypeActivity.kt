@@ -1095,16 +1095,16 @@ class GeckoViewPrototypeActivity : ComponentActivity() {
         const val BLOCKED_TEST_URL = "https://example.invalid/issue-7-redacted-test"
         const val MISSING_BROWSER_PACKAGE = "com.steamaccountmanager.missing.browser"
         const val CSFLOAT_XPI_URL =
-            "https://addons.mozilla.org/firefox/downloads/file/4957680/csgofloat-5.17.0.xpi"
+            "https://addons.mozilla.org/firefox/downloads/file/5323766/csgofloat-5.19.4.xpi"
         const val CSFLOAT_NAME = "CSFloat Market Checker"
         const val MARKER_VERSION = "1.5"
         const val ARTIFACT_METADATA =
             "GeckoView 153.0.20260810162159\n" +
-                "CSFloat Market Checker 5.17.0\n" +
+                "CSFloat Market Checker 5.19.4\n" +
                 "Gecko ID: {194d0dc6-7ada-41c6-88b8-95d7636fe43c}\n" +
                 "Official signed XPI: $CSFLOAT_XPI_URL\n" +
-                "Size: 7,011,169 bytes\n" +
-                "SHA-256: 70C540B8B1DF125596EF615FE37028542DE4D92B3816AD81EB6AD5CE3D11798D\n" +
+                "Size: 7,476,510 bytes\n" +
+                "SHA-256: 0F83565B10B694E4E136362E99637811193A6350417FA227C08599B260BE71E7\n" +
                 "Signature is validated by GeckoView during install; observed signed state appears after success."
     }
 }

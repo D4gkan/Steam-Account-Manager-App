@@ -73,7 +73,8 @@ if (isFirefox()) {
     // Since Firefox IDs are random and we still want to scope it to only this extension
     browser.declarativeNetRequest
         .updateDynamicRules({
-            removeRuleIds: [1738196326],
+            // 1795650406 and 1795650407 were the 5.19.3 store session renewal rules, dynamic rules survive updates
+            removeRuleIds: [1738196326, 1795650406, 1795650407],
             addRules: [
                 {
                     id: 1738196326,

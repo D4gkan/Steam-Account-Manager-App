@@ -85,6 +85,10 @@ export interface SteamOffer {
     id: string;
     state: TradeOfferState;
     sent_at: string;
+    // Steam's time_updated for the offer as last reported to CSFloat
+    updated_at?: string;
+    // Last time the offer state was written from a notarized GetTradeOffer proof
+    notarized_at?: string;
 }
 
 export interface Trade {
@@ -104,6 +108,9 @@ export interface Trade {
     state: TradeState;
     trade_url: string;
     steam_offer: SteamOffer;
+    steam_trade_failed_id?: string;
+    // Set once a notarized Steam trade history proof showed this trade as accepted
+    notary_accepted_at?: string;
     wait_for_cancel_ping?: boolean;
     seller_blocked_buyer_at?: string;
     buyer_blocked_seller_at?: string;

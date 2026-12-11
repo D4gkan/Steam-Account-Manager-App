@@ -63,20 +63,24 @@ async function command(name, p) {
       await verifyWindow(p.windowId);
       if (!Array.isArray(p.tabIds) || !p.tabIds.length || new Set(p.tabIds).size !== p.tabIds.length || p.tabIds.length > 100) throw Error('Invalid tab order');
       for (const id of p.tabIds) await verifyTab(id);
-      // Moving the last tab out would make Chromium close a user-created window.
-      // Leave a blank tab there so the window itself survives the move.
-      const sources = new Set();
-      for (const id of p.tabIds) { const tab = await chrome.tabs.get(id); if (tab.windowId !== p.windowId) sources.add(tab.windowId); }
-      for (const windowId of sources) {
-        const sourceTabs = await chrome.tabs.query({ windowId });
-        if (sourceTabs.every(t => p.tabIds.includes(t.id))) await chrome.tabs.create({ windowId, url: 'about:blank', active: false });
-      }
-      // Exact ordering requires unpinning requested tabs AND unrelated pinned tabs.
-      // Unrelated tabs keep their relative order; the UI documents this behavior.
-      const existing = (await chrome.tabs.query({ windowId: p.windowId })).sort((a,b) => a.index-b.index);
-      for (const t of existing) if (t.pinned) await chrome.tabs.update(t.id, { pinned: false });
       for (const id of p.tabIds) { await chrome.tabs.update(id, { pinned: false }); }
-      for (let index = 0; index < p.tabIds.length; index++) await chrome.tabs.move(p.tabIds[index], { windowId: p.windowId, index });
+      for (const id of p.tabIds) {
+        if ((await chrome.tabs.get(id)).windowId !== p.windowId) {
+          await chrome.tabs.move(id, { windowId: p.windowId, index: -1 });
+        }
+      }
+      // Reconcile this account's normal windows only after the selected tabs are in place.
+      const selected = new Set(p.tabIds);
+      for (const window of await normalWindows()) {
+        const tabs = await chrome.tabs.query({ windowId: window.id });
+        for (const tab of tabs) {
+          if (!tab.incognito && !selected.has(tab.id)) await chrome.tabs.remove(tab.id);
+        }
+      }
+      // Removing unrelated pinned tabs can change the final indices.
+      for (let index = 0; index < p.tabIds.length; index++) {
+        await chrome.tabs.move(p.tabIds[index], { windowId: p.windowId, index });
+      }
       await chrome.tabs.update(p.tabIds[0], { active: true });
       let focused = true; try { await chrome.windows.update(p.windowId, { focused: true }); } catch { focused = false; }
       return { focused };

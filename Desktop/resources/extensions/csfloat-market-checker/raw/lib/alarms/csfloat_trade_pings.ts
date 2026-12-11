@@ -1,6 +1,12 @@
 import {SlimTrade} from '../types/float_market';
 import {pingTradeHistory} from './trade_history';
-import {cancelUnconfirmedTradeOffers, pingCancelTrades, pingSentTradeOffers} from './trade_offer';
+import {
+    cancelUnconfirmedTradeOffers,
+    getSentAndReceivedTradeOffersFromAPI,
+    pingCancelTrades,
+    pingSentTradeOffers,
+    SentAndReceivedOffers,
+} from './trade_offer';
 import {HasPermissions} from '../bridge/handlers/has_permissions';
 import {PingExtensionStatus} from '../bridge/handlers/ping_extension_status';
 import {AccessToken, getAccessToken} from './access_token';
@@ -8,12 +14,33 @@ import {gStore} from '../storage/store';
 import {StorageKey} from '../storage/keys';
 import {reportBlockedBuyers} from './blocked_users';
 import {TradeHistoryStatus} from '../bridge/handlers/trade_history_status';
+import {pingFailedTrades} from './failed_trade';
 import {pingRollbackTrades} from './rollback';
+import {pingAcceptedTrades} from './accepted_trade';
+import {proveBuyerOfferStates} from './offer_state';
 import {FetchSlimTrades} from '../bridge/handlers/fetch_slim_trades';
 
 export const PING_CSFLOAT_TRADE_STATUS_ALARM_NAME = 'ping_csfloat_trade_status_alarm';
 
-export async function pingTradeStatus(expectedSteamID?: string) {
+let inFlightPing: Promise<void> | null = null;
+
+/**
+ * Shares one run between overlapping background triggers (alarm, service worker wake-up) so they don't
+ * duplicate the same pings and notary proofs. Page bridge calls pass a steam ID and run on their own, since
+ * joining an in-flight run would ignore that steam ID and return trade data fetched before the user's action.
+ */
+export function pingTradeStatus(expectedSteamID?: string): Promise<void> {
+    if (expectedSteamID) {
+        return runPingTradeStatus(expectedSteamID);
+    }
+
+    inFlightPing ??= runPingTradeStatus().finally(() => {
+        inFlightPing = null;
+    });
+    return inFlightPing;
+}
+
+async function runPingTradeStatus(expectedSteamID?: string) {
     await gStore.setWithStorage(chrome.storage.local, StorageKey.LAST_TRADE_PING_ATTEMPT, Date.now());
 
     const hasPermissions = await HasPermissions.handleRequest(
@@ -73,6 +100,8 @@ interface UpdateErrors {
     trade_offer_error?: string;
     blocked_buyers_error?: string;
     rollback_trades_error?: string;
+    failed_trades_error?: string;
+    accepted_trades_error?: string;
 }
 
 async function pingUpdates(pendingTrades: SlimTrade[], steamID?: string | null): Promise<UpdateErrors> {
@@ -99,17 +128,22 @@ async function pingUpdates(pendingTrades: SlimTrade[], steamID?: string | null):
         errors.history_error = (e as any).toString();
     }
 
+    // One Steam request shared by the offer ping, cancel pings, and offer state proofs; if it fails, none of them can run
+    let tradeOffers: SentAndReceivedOffers | null = null;
     try {
-        await pingSentTradeOffers(pendingTrades, steamID);
+        tradeOffers = await getSentAndReceivedTradeOffersFromAPI();
     } catch (e) {
-        console.error('failed to ping sent trade offer state', e);
+        console.error('failed to fetch trade offers', e);
         errors.trade_offer_error = (e as any).toString();
     }
 
-    try {
-        await pingCancelTrades(pendingTrades, tradeHistory);
-    } catch (e) {
-        console.error('failed to ping cancel ping trade offers', e);
+    if (tradeOffers) {
+        try {
+            await pingSentTradeOffers(pendingTrades, steamID, tradeOffers);
+        } catch (e) {
+            console.error('failed to ping sent trade offer state', e);
+            errors.trade_offer_error = (e as any).toString();
+        }
     }
 
     try {
@@ -117,6 +151,39 @@ async function pingUpdates(pendingTrades: SlimTrade[], steamID?: string | null):
     } catch (e) {
         console.error('failed to ping rollback trades', e);
         errors.rollback_trades_error = (e as any).toString();
+    }
+
+    try {
+        await pingFailedTrades(pendingTrades, tradeHistory);
+    } catch (e) {
+        console.error('failed to report failed trades', e);
+        errors.failed_trades_error = (e as any).toString();
+    }
+
+    try {
+        await pingAcceptedTrades(pendingTrades, tradeHistory, steamID);
+    } catch (e) {
+        console.error('failed to prove accepted trades', e);
+        errors.accepted_trades_error = (e as any).toString();
+    }
+
+    if (tradeOffers) {
+        // Proving takes a few seconds and depends on the notary, so it runs after the telemetry above. It runs
+        // before the cancel ping so a notarized offer state lands before the untrusted "offer is gone" signal.
+        try {
+            await proveBuyerOfferStates(
+                pendingTrades.filter((t) => t.buyer_id === tradeOffers.steam_id),
+                tradeOffers.received || []
+            );
+        } catch (e) {
+            console.error('failed to prove offer states', e);
+        }
+
+        try {
+            await pingCancelTrades(pendingTrades, tradeHistory, tradeOffers);
+        } catch (e) {
+            console.error('failed to ping cancel ping trade offers', e);
+        }
     }
 
     return errors;

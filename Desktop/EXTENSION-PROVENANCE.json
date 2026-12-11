@@ -36,15 +36,14 @@
       "key": "csfloat-market-checker",
       "expectedLegacyId": "jjicbefpemnphinccgikpdaagjebbnhg",
       "actualId": "jjicbefpemnphinccgikpdaagjebbnhg",
-      "version": "5.17.0",
+      "version": "5.19.4",
       "source": "publisher-package",
-      "digest": "ee144a7a2727019258c0647812e1b108ec446c884a1f8f1ae37e0ac11a812bae",
+      "digest": "c6e096deb17b001f923eaf2a9f88e78e7b8665e4d162f3a5aa0654b6608aa24d",
       "packageRelativePath": "csfloat-market-checker",
       "compatibilityStatus": "installed",
       "sourceUrl": "https://chromewebstore.google.com/detail/csfloat-market-checker/jjicbefpemnphinccgikpdaagjebbnhg",
-      "verifiedAt": "2026-09-08T12:59:35.821Z",
-      "signatureVerification": "CRX3 publisher signature verified; key hash matches official Web Store ID; publisher files match official download; publisher public key added to manifest to preserve ID",
-      "crxSha256": "02ba82a72393821e0912f699ee4a82012258df9d4fe519315bcc11b42a7e6195"
+      "verifiedAt": "2026-12-06T13:19:11.913031+00:00",
+      "signatureVerification": "Installed Brave Web Store package. Manifest public key matches official extension ID. Original CRX signature not independently verified."
     },
     {
       "key": "proton-vpn",

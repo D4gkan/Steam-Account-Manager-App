@@ -1,7 +1,7 @@
 "use strict";
 (self["webpackChunkcsfloat_extension"] = self["webpackChunkcsfloat_extension"] || []).push([[14],{
 
-/***/ 527:
+/***/ 539:
 /***/ ((__unused_webpack___webpack_module__, __webpack_exports__, __webpack_require__) => {
 
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
@@ -370,7 +370,7 @@ function generateUUID() {
 
 /***/ }),
 
-/***/ 531:
+/***/ 543:
 /***/ ((__unused_webpack___webpack_module__, __webpack_exports__, __webpack_require__) => {
 
 __webpack_require__.r(__webpack_exports__);
@@ -387,7 +387,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   web_spawn_recover_spawner: () => (/* binding */ web_spawn_recover_spawner),
 /* harmony export */   web_spawn_start_worker: () => (/* binding */ web_spawn_start_worker)
 /* harmony export */ });
-/* harmony import */ var _snippets_web_spawn_05868593a72e2d44_js_spawn_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(532);
+/* harmony import */ var _snippets_web_spawn_05868593a72e2d44_js_spawn_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(544);
 /* @ts-self-types="./tlsn_wasm.d.ts" */
 
 
@@ -1665,7 +1665,7 @@ async function __wbg_init(module_or_path, memory) {
     }
 
     if (module_or_path === undefined) {
-        module_or_path = new URL(/* asset import */ __webpack_require__(534), __webpack_require__.b);
+        module_or_path = new URL(/* asset import */ __webpack_require__(546), __webpack_require__.b);
     }
     const imports = __wbg_get_imports(memory);
 
@@ -1683,7 +1683,7 @@ async function __wbg_init(module_or_path, memory) {
 
 /***/ }),
 
-/***/ 532:
+/***/ 544:
 /***/ ((__unused_webpack___webpack_module__, __webpack_exports__, __webpack_require__) => {
 
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
@@ -1703,10 +1703,10 @@ function registerMessageListener(target, type, callback) {
 // Register listener for the start spawner message.
 registerMessageListener(self, 'web_spawn_start_spawner', async (data) => {
     const workerUrl = new URL(
-        /* asset import */ __webpack_require__(533), __webpack_require__.b
+        /* asset import */ __webpack_require__(545), __webpack_require__.b
     );
     const [module, memory, spawnerPtr] = data;
-    const pkg = await Promise.resolve(/* import() */).then(__webpack_require__.bind(__webpack_require__, 531));
+    const pkg = await Promise.resolve(/* import() */).then(__webpack_require__.bind(__webpack_require__, 543));
     const exports = await pkg.default({ module, memory });
 
     const spawner = pkg.web_spawn_recover_spawner(spawnerPtr);
@@ -1722,7 +1722,7 @@ registerMessageListener(self, 'web_spawn_start_spawner', async (data) => {
 registerMessageListener(self, 'web_spawn_start_worker', async (data) => {
     const [module, memory, workerPtr] = data;
 
-    const pkg = await Promise.resolve(/* import() */).then(__webpack_require__.bind(__webpack_require__, 531));
+    const pkg = await Promise.resolve(/* import() */).then(__webpack_require__.bind(__webpack_require__, 543));
     const exports = await pkg.default({ module, memory });
 
     pkg.web_spawn_start_worker(workerPtr);
@@ -1735,7 +1735,7 @@ registerMessageListener(self, 'web_spawn_start_worker', async (data) => {
 /// Starts the spawner in a new worker.
 async function startSpawnerWorker(module, memory, spawner) {
     const workerUrl = new URL(
-        /* asset import */ __webpack_require__(533), __webpack_require__.b
+        /* asset import */ __webpack_require__(545), __webpack_require__.b
     );
     const worker = new Worker(
         workerUrl,
@@ -1764,14 +1764,14 @@ async function startSpawnerWorker(module, memory, spawner) {
 
 /***/ }),
 
-/***/ 533:
+/***/ 545:
 /***/ ((module, __unused_webpack_exports, __webpack_require__) => {
 
 module.exports = __webpack_require__.p + "4300ded2039bcad5ad9a.js";
 
 /***/ }),
 
-/***/ 534:
+/***/ 546:
 /***/ ((module, __unused_webpack_exports, __webpack_require__) => {
 
 module.exports = __webpack_require__.p + "tlsn_wasm_bg.wasm";

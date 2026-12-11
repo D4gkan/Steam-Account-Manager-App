@@ -89,9 +89,9 @@ open class BrowserExtensionPackage(
 }
 
 object CsfloatExtensionContract : BrowserExtensionPackage(
-    "CSFloat", "{194d0dc6-7ada-41c6-88b8-95d7636fe43c}", "5.17.0",
-    "https://addons.mozilla.org/firefox/downloads/file/4957680/csgofloat-5.17.0.xpi",
-    7_011_169L, "70C540B8B1DF125596EF615FE37028542DE4D92B3816AD81EB6AD5CE3D11798D",
+    "CSFloat", "{194d0dc6-7ada-41c6-88b8-95d7636fe43c}", "5.19.4",
+    "https://addons.mozilla.org/firefox/downloads/file/5323766/csgofloat-5.19.4.xpi",
+    7_476_510L, "0F83565B10B694E4E136362E99637811193A6350417FA227C08599B260BE71E7",
     "src/popup.html",
 )
 

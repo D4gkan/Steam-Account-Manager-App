@@ -19,6 +19,10 @@ Steam Account Manager App helps you manage multiple Steam accounts from one plac
 
 Each account gets its own persistent browser profile. That keeps cookies, website sessions, local storage, and supported extension state separated, so you can work with several accounts without mixing their sessions. The app does not automate trades, bypass Steam security, or replace Steam Guard: you sign in and confirm security prompts yourself.
 
+## Version 1.1.1 (in development)
+
+Windows and Linux bundle CSFloat 5.19.4. SAMApp stages its background worker under a package-specific filename so Chromium can load the updated trade-status code for each account. Android pins Mozilla’s 5.19.4 package and checks its SHA-256 before installation. Upgrade Android over the existing installation with the same signing key to keep account data.
+
 ## What you can do
 
 - Create and manage separate profiles for multiple Steam accounts.

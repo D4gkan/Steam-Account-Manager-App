@@ -1,58 +1,116 @@
-import type {CAppwideInventory, CInventory, InventoryAsset, rgAssetProperty} from '../types/steam';
+import type {CAppwideInventory, CInventory, rgAsset, rgAssetProperty} from '../types/steam';
 import type {ItemInfo} from '../bridge/handlers/fetch_inspect_info';
 import {ContextId} from '../types/steam_constants';
 import {isCAppwideInventory} from '../utils/checkers';
-import {formatFloatWithRank, formatSeed, isSkin} from '../utils/skin';
+import {formatFloatWithRank, formatSeed, isAgent, isCharm, isPatch, isSkin, isSticker} from '../utils/skin';
 import {steamEconomyImageUrl} from '../utils/steam_images';
 import {gFloatFetcher} from './float_fetcher';
 import {
     HEX_COLOR_PATTERN,
     MAX_SKINCRAFT_INVENTORY_TARGETS,
     SKINCRAFT_INSPECT_PATTERN,
+    STEAM_INSPECT_URL_PATTERN,
 } from './skincraft_viewer_protocol';
 import type {SkinCraftItem} from './skincraft_viewer_protocol';
 
-type CachedItemInfoLookup = (assetId: string) => ItemInfo | undefined;
+export type CachedItemInfoLookup = (assetId: string) => ItemInfo | undefined;
+
+/** An asset property loose enough to cover both the rg-asset and React-market value typings. */
+export type SkinCraftSourceProperty = {propertyid: number; string_value?: string};
+
+/** The description slice {@link toSkinCraftItem} reads; inventory `rgAsset`s and market fiber descriptions both qualify. */
+export type SkinCraftSourceDescription = Pick<
+    rgAsset,
+    'market_hash_name' | 'type' | 'tags' | 'actions' | 'icon_url' | 'icon_url_large' | 'background_color'
+> & {asset_properties?: SkinCraftSourceProperty[]};
+
+/** The asset slice {@link toSkinCraftItem} reads, so market listings satisfy it without casts. */
+export type SkinCraftSourceAsset = {
+    assetid: string;
+    asset_properties?: SkinCraftSourceProperty[];
+    description: SkinCraftSourceDescription;
+};
 
 const cachedItemInfo: CachedItemInfoLookup = (assetId) => gFloatFetcher.getCached(assetId);
 
-function getAssetProperties(asset: InventoryAsset, fallbackProperties: rgAssetProperty[]): rgAssetProperty[] {
+function getAssetProperties(
+    asset: SkinCraftSourceAsset,
+    fallbackProperties: SkinCraftSourceProperty[]
+): SkinCraftSourceProperty[] {
     if (asset.asset_properties?.length) return asset.asset_properties;
     if (asset.description.asset_properties?.length) return asset.description.asset_properties;
     return fallbackProperties;
 }
 
-function getSkinCraftInspect(
-    asset: InventoryAsset | undefined,
-    fallbackProperties: rgAssetProperty[]
-): string | undefined {
-    if (!asset?.description || !isSkin(asset.description)) return;
-
+/** Item types SkinCraft renders (gloves fall under `isSkin`). */
+function isSkinCraftRenderable(description: SkinCraftSourceDescription): boolean {
     return (
-        getAssetProperties(asset, fallbackProperties)
-            .find((property) => property.propertyid === 6)
-            ?.string_value?.trim() || undefined
+        isSkin(description) ||
+        isSticker(description) ||
+        isCharm(description) ||
+        isPatch(description) ||
+        isAgent(description)
     );
 }
 
+const PROPERTY_SLOT = '%propid:6%';
+const MASKED_ACTION_PATTERN =
+    /^steam:\/\/(?:run|rungame)\/730\/\d{0,20}\/\+csgo_econ_action_preview%20(%propid:6%|[0-9a-f]{40,8192})$/i;
+
+/** Split at the hex slot, which Steam either fills from asset property 6 or embeds inline. */
+function getMaskedInspectAction(
+    description: SkinCraftSourceDescription
+): {prefix: string; embeddedHex?: string} | undefined {
+    for (const action of description.actions ?? []) {
+        const slot = MASKED_ACTION_PATTERN.exec(action.link)?.[1];
+        if (slot) {
+            return {
+                prefix: action.link.slice(0, action.link.length - slot.length),
+                embeddedHex: slot.toLowerCase() === PROPERTY_SLOT ? undefined : slot,
+            };
+        }
+    }
+    return undefined;
+}
+
+function getSkinCraftInspect(
+    asset: SkinCraftSourceAsset,
+    fallbackProperties: SkinCraftSourceProperty[]
+): Pick<SkinCraftItem, 'inspect' | 'inspectUrl'> | undefined {
+    if (!isSkinCraftRenderable(asset.description)) return;
+
+    const action = getMaskedInspectAction(asset.description);
+    const inspect =
+        getAssetProperties(asset, fallbackProperties)
+            .find((property) => property.propertyid === 6)
+            ?.string_value?.trim() || action?.embeddedHex;
+    if (!inspect || !SKINCRAFT_INSPECT_PATTERN.test(inspect)) return;
+
+    const inspectUrl = action && `${action.prefix}${inspect}`;
+    return {inspect, inspectUrl: inspectUrl && STEAM_INSPECT_URL_PATTERN.test(inspectUrl) ? inspectUrl : undefined};
+}
+
+export function toItemIconUrl(icon: string | undefined): string | undefined {
+    return icon ? steamEconomyImageUrl(icon) : undefined;
+}
+
 export function toSkinCraftItem(
-    asset: InventoryAsset | undefined,
-    fallbackProperties: rgAssetProperty[] = [],
+    asset: SkinCraftSourceAsset | undefined,
+    fallbackProperties: SkinCraftSourceProperty[] = [],
     getCachedItemInfo: CachedItemInfoLookup = cachedItemInfo
 ): SkinCraftItem | undefined {
     if (!asset?.description || typeof asset.description.market_hash_name !== 'string') return;
 
-    const inspect = getSkinCraftInspect(asset, fallbackProperties);
-    if (!inspect || !SKINCRAFT_INSPECT_PATTERN.test(inspect)) return;
+    const inspectFields = getSkinCraftInspect(asset, fallbackProperties);
+    if (!inspectFields) return;
 
-    const icon = asset.description.icon_url_large || asset.description.icon_url;
     const itemInfo = getCachedItemInfo(asset.assetid);
     const rarityColor = asset.description.tags?.find((tag) => tag.category === 'Rarity')?.color;
     const backgroundColor = asset.description.background_color;
     return {
-        inspect,
+        ...inspectFields,
         name: asset.description.market_hash_name,
-        iconUrl: icon ? steamEconomyImageUrl(icon) : undefined,
+        iconUrl: toItemIconUrl(asset.description.icon_url_large || asset.description.icon_url),
         assetId: asset.assetid,
         seed: itemInfo ? formatSeed(itemInfo) : undefined,
         float: itemInfo ? formatFloatWithRank(itemInfo, 6) : undefined,

@@ -1,7 +1,7 @@
 package com.steamaccountmanager.app.prototype
 
 const val CSFLOAT_ID = "{194d0dc6-7ada-41c6-88b8-95d7636fe43c}"
-const val CSFLOAT_VERSION = "5.17.0"
+const val CSFLOAT_VERSION = "5.19.4"
 
 fun isExpectedCsfloat(id: String?, version: String?): Boolean =
     id == CSFLOAT_ID && version == CSFLOAT_VERSION

@@ -1,6 +1,6 @@
 {
   "name": "steam-account-manager-app",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Manage isolated Steam accounts and launch shared websites in per-account persistent browser profiles.",
   "private": true,
   "homepage": "https://github.com/D4gkan/Steam-Account-Manager-App",

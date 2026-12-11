@@ -10,7 +10,9 @@ export type SkinCraftEmbedCommand =
     | {type: 'load'; id: string; inspect: string}
     | {type: 'pause'}
     | {type: 'resume'}
-    | {type: 'clear'};
+    | {type: 'clear'}
+    // The headless keyboard: the parent keeps focus and replays presses into the embed's hotkeys.
+    | {type: 'key'; action: 'down' | 'up'; key: string; code: string};
 
 export type SkinCraftEmbedEvent = EmbedEnvelope &
     (
@@ -18,6 +20,10 @@ export type SkinCraftEmbedEvent = EmbedEnvelope &
         | {type: 'progress'; id?: string; percent: number | null; label?: string}
         | {type: 'loaded'; id?: string}
         | {type: 'error'; id?: string; code: string; message: string}
+        // The sandboxed iframe can't launch steam:// itself.
+        | {type: 'inspect-requested'}
+        // Forwarded while the iframe holds focus, so the parent's hotkeys keep working.
+        | {type: 'key'; key: string}
     );
 
 export function isSkinCraftEmbedEvent(data: unknown): data is SkinCraftEmbedEvent {
@@ -35,6 +41,7 @@ export function isSkinCraftEmbedEvent(data: unknown): data is SkinCraftEmbedEven
     const hasValidId = message.id === undefined || typeof message.id === 'string';
     switch (message.type) {
         case 'ready':
+        case 'inspect-requested':
             return true;
         case 'progress':
             return hasValidId && (message.label === undefined || typeof message.label === 'string');
@@ -42,6 +49,8 @@ export function isSkinCraftEmbedEvent(data: unknown): data is SkinCraftEmbedEven
             return hasValidId;
         case 'error':
             return hasValidId && typeof message.code === 'string' && typeof message.message === 'string';
+        case 'key':
+            return typeof message.key === 'string';
         default:
             return false;
     }
