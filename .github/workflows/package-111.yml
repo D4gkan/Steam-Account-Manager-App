@@ -1,0 +1,88 @@
+name: Package SAMApp v1.1.1
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/package-111.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: win }
+          - { os: ubuntu-24.04, target: linux }
+          - { os: ubuntu-24.04, target: android }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d78ff784b7b7873fd6315c0af543054112d66ba5
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: matrix.target != 'android'
+        with:
+          node-version: 24
+      - name: Build desktop installers
+        if: matrix.target != 'android'
+        working-directory: Desktop
+        shell: bash
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/Desktop/resources/runtime
+        run: |
+          npm ci
+          npx --no-install playwright-core install chromium --no-shell
+          npm run package:${{ matrix.target }} -- --publish never
+          mkdir ../assets
+          if [[ "${{ matrix.target }}" == win ]]; then
+            cp release/*.exe ../assets/SAMApp-1.1.1-Windows-x64.exe
+          else
+            cp release/*.deb ../assets/SAMApp-1.1.1-Linux-amd64.deb
+            cp release/*.AppImage ../assets/SAMApp-1.1.1-Linux-x64.AppImage
+          fi
+      - uses: actions/setup-java@v4
+        if: matrix.target == 'android'
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Build separate Android test application
+        if: matrix.target == 'android'
+        working-directory: Mobile
+        run: |
+          bash gradlew --no-daemon :app:assembleDebug
+          mkdir ../assets
+          cp app/build/outputs/apk/debug/app-debug.apk ../assets/SAMApp-1.1.1-Android-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: samapp-${{ matrix.target }}
+          path: assets/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+  publish:
+    needs: package
+    if: always() && !cancelled() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: samapp-*
+          merge-multiple: true
+          path: assets
+      - name: Attach available installers to the verified tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test "$(gh api repos/$GH_REPO/git/ref/tags/v1.1.1 --jq .object.sha)" = d78ff784b7b7873fd6315c0af543054112d66ba5
+          for file in assets/SAMApp-1.1.1-*; do
+            test -s "$file"
+            name=$(basename "$file")
+            if ! gh release view v1.1.1 --json assets --jq '.assets[].name' | grep -Fxq "$name"; then
+              gh release upload v1.1.1 "$file"
+            fi
+          done
