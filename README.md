@@ -6,7 +6,7 @@
 </div>
 
 <p align="center">
-  <a href="https://github.com/D4gkan/Steam-Account-Manager-App/releases/latest"><img src="https://img.shields.io/github/v/release/D4gkan/Steam-Account-Manager-App?label=version&color=2ea44f&style=plastic" alt="Current version"></a>
+  <a href="https://github.com/D4gkan/Steam-Account-Manager-App/releases/tag/v1.1.1"><img src="https://img.shields.io/github/v/release/D4gkan/Steam-Account-Manager-App?include_prereleases&label=version&color=2ea44f&style=plastic" alt="Current version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/D4gkan/Steam-Account-Manager-App?color=blue&style=plastic" alt="MIT License"></a>
 </p>
 <p align="center">
@@ -19,9 +19,18 @@ Steam Account Manager App helps you manage multiple Steam accounts from one plac
 
 Each account gets its own persistent browser profile. That keeps cookies, website sessions, local storage, and supported extension state separated, so you can work with several accounts without mixing their sessions. The app does not automate trades, bypass Steam security, or replace Steam Guard: you sign in and confirm security prompts yourself.
 
-## Version 1.1.1 (in development)
+## Downloads for v1.1.1 (prerelease)
 
-Windows and Linux bundle CSFloat 5.19.4. SAMApp stages its background worker under a package-specific filename so Chromium can load the updated trade-status code for each account. Android pins Mozilla’s 5.19.4 package and checks its SHA-256 before installation. Upgrade Android over the existing installation with the same signing key to keep account data.
+| Platform | Download |
+| --- | --- |
+| Windows 10/11 x64 | [SAMApp-1.1.1-Windows-x64.exe](https://github.com/D4gkan/Steam-Account-Manager-App/releases/download/v1.1.1/SAMApp-1.1.1-Windows-x64.exe) |
+| Linux x64 · Debian or Ubuntu | [SAMApp-1.1.1-Linux-amd64.deb](https://github.com/D4gkan/Steam-Account-Manager-App/releases/download/v1.1.1/SAMApp-1.1.1-Linux-amd64.deb) |
+| Linux x64 · AppImage | [SAMApp-1.1.1-Linux-x64.AppImage](https://github.com/D4gkan/Steam-Account-Manager-App/releases/download/v1.1.1/SAMApp-1.1.1-Linux-x64.AppImage) |
+| Android 9+ · separate test app | [SAMApp-1.1.1-Android-debug.apk](https://github.com/D4gkan/Steam-Account-Manager-App/releases/download/v1.1.1/SAMApp-1.1.1-Android-debug.apk) |
+
+**Android users** should keep their existing app installed. The debug APK installs alongside the release app and starts with its own empty profiles.
+
+Windows and Linux bundle CSFloat 5.19.4. SAMApp stages its background worker under a package-specific filename so Chromium can load the updated trade-status code for each account. Android pins Mozilla’s 5.19.4 package and checks its SHA-256 before installation.
 
 ## What you can do
 
@@ -40,25 +49,11 @@ Windows and Linux bundle CSFloat 5.19.4. SAMApp stages its background worker und
 
 The desktop app uses Electron and Chromium. The Android app uses GeckoView and keeps its browser profiles separate from the desktop app. Desktop and Android sessions are independent, so you may need to sign in again when moving between them.
 
-## Supported platforms
-
-| Platform | Release | Requirements |
-| --- | --- | --- |
-| Windows 10/11, x64 | `v1.1.0` | A normal desktop Windows installation |
-| Linux, x64 | `v1.1.0` | A Debian/Ubuntu-compatible desktop for `.deb`, or a compatible AppImage environment |
-| Android 9 or newer | `v1.1.0` (version code 2) | Internet access for website sign-ins |
-
-Download the latest installers from [GitHub Releases](https://github.com/D4gkan/Steam-Account-Manager-App/releases/latest). The files currently available for v1.1.0 are:
-
-- Windows: `Steam Account Manager App-Setup-1.1.0.exe`
-- Linux: `steam-account-manager-app_1.1.0_amd64.deb` or `Steam Account Manager App-1.1.0.AppImage`
-- Android: `SAMApp-v1.1.0.apk`
-
 ## Installation
 
 ### Windows
 
-1. Download `Steam Account Manager App-Setup-1.1.0.exe` from the [v1.1.0 release](https://github.com/D4gkan/Steam-Account-Manager-App/releases/tag/v1.1.0).
+1. Download [SAMApp-1.1.1-Windows-x64.exe](https://github.com/D4gkan/Steam-Account-Manager-App/releases/download/v1.1.1/SAMApp-1.1.1-Windows-x64.exe).
 2. Run the installer. It is a per-user installer, so administrator access is normally not required.
 3. Choose an installation directory and let the installer create the Start Menu and desktop shortcuts.
 4. Open Steam Account Manager App and add your first account.
@@ -70,12 +65,12 @@ The Windows installer is currently not code-signed, so Windows SmartScreen may s
 
 #### Debian or Ubuntu
 
-1. Download `steam-account-manager-app_1.1.0_amd64.deb` from the [v1.1.0 release](https://github.com/D4gkan/Steam-Account-Manager-App/releases/tag/v1.1.0).
+1. Download [SAMApp-1.1.1-Linux-amd64.deb](https://github.com/D4gkan/Steam-Account-Manager-App/releases/download/v1.1.1/SAMApp-1.1.1-Linux-amd64.deb).
 2. Open a terminal in the download directory.
 3. Install the package:
 
    ```bash
-   sudo apt install ./steam-account-manager-app_1.1.0_amd64.deb
+   sudo apt install ./SAMApp-1.1.1-Linux-amd64.deb
    ```
 
 4. Start the app from your application menu, or run:
@@ -86,24 +81,24 @@ The Windows installer is currently not code-signed, so Windows SmartScreen may s
 
 #### AppImage
 
-1. Download `Steam Account Manager App-1.1.0.AppImage` from the [v1.1.0 release](https://github.com/D4gkan/Steam-Account-Manager-App/releases/tag/v1.1.0).
+1. Download [SAMApp-1.1.1-Linux-x64.AppImage](https://github.com/D4gkan/Steam-Account-Manager-App/releases/download/v1.1.1/SAMApp-1.1.1-Linux-x64.AppImage).
 2. Open a terminal in the download directory and make it executable:
 
    ```bash
-   chmod +x "Steam Account Manager App-1.1.0.AppImage"
+   chmod +x "SAMApp-1.1.1-Linux-x64.AppImage"
    ```
 
 3. Launch it:
 
    ```bash
-   ./"Steam Account Manager App-1.1.0.AppImage"
+   ./"SAMApp-1.1.1-Linux-x64.AppImage"
    ```
 
 The Linux build is intended for x64 desktop systems. If the AppImage does not start, try the Debian package on a compatible Debian or Ubuntu system and check that your desktop has the libraries and sandbox support required by Electron and Chromium.
 
 ### Android
 
-1. Download `SAMApp-v1.1.0.apk` from the [v1.1.0 release](https://github.com/D4gkan/Steam-Account-Manager-App/releases/tag/v1.1.0).
+1. Download [SAMApp-1.1.1-Android-debug.apk](https://github.com/D4gkan/Steam-Account-Manager-App/releases/download/v1.1.1/SAMApp-1.1.1-Android-debug.apk).
 2. Open the APK on your Android device.
 3. If Android asks, allow your browser or file manager to install apps from that source.
 4. Confirm the installation and open Steam Account Manager App.
@@ -113,10 +108,10 @@ The Linux build is intended for x64 desktop systems. If the AppImage does not st
 You can also install the APK with Android Debug Bridge:
 
 ```bash
-adb install SAMApp-v1.1.0.apk
+adb install SAMApp-1.1.1-Android-debug.apk
 ```
 
-Version 1.1.0 uses a new Android release signing key. If you are upgrading from an older release, uninstall the old APK first. Android will remove that app's local data and sessions when it is uninstalled.
+An in-place update requires an APK signed with your existing release key. Uninstalling the release app deletes its local profiles and sessions.
 
 ## Using the app
 
@@ -153,7 +148,7 @@ The app uses isolated local browser profiles, SQLite, and a restricted Electron 
 
 - **Windows:** uninstall from Windows Settings or the app's uninstaller. The prompt lets you keep or erase local account browsers, cookies, extension settings, and cached data. Keeping data is the default.
 - **Debian/Ubuntu:** remove the package through your package manager. Use the included `uninstall-linux.sh` helper when you also want to choose whether local data should be erased.
-- **AppImage:** deleting the AppImage does not remove app data. Download `uninstall-linux.sh` from the release and run `bash uninstall-linux.sh --appimage "/absolute/path/Steam Account Manager App-1.1.0.AppImage"`.
+- **AppImage:** deleting the AppImage does not remove app data. Download [uninstall-linux.sh](https://github.com/D4gkan/Steam-Account-Manager-App/blob/v1.1.1/Desktop/packaging/uninstall-linux.sh) from the tagged source and run `bash uninstall-linux.sh --appimage "/absolute/path/SAMApp-1.1.1-Linux-x64.AppImage"`.
 - **Android:** uninstalling the app removes its local data and sessions.
 
 Close the manager and all account browser windows before erasing data.
